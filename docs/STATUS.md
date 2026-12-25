@@ -31,6 +31,7 @@ What works, how it was checked, and what is missing. Last updated for version
 | Engine | Known mates and best moves, draws, stopping within milliseconds, limits, any number of threads, artificial positions with up to 64 pieces, no overflow in the network |
 | Brilliant moves | Famous sacrifices are found and recognised, ordinary moves are not praised, and no position of a test set is spoilt. Test games against simulated opponents, see [ENGINE.md](ENGINE.md) |
 | Application | Simulated mouse and keyboard input against the real interface: moves, editor, undo, automatic answers, review, sounds, end of the game, settings, restart, windows of different sizes |
+| Random input | Tens of thousands of random clicks, drags, keys and pasted texts against the interface, and thousands of strange boards and nonsense commands against the engine |
 | Linux | The real program on X11 and on Wayland, including clipboard, drag and drop, sound and the message after a crash |
 | Windows | See below |
 

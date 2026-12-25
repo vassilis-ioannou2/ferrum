@@ -182,10 +182,15 @@ fn play(seed: u64, steps: usize) {
                 std::thread::sleep(std::time::Duration::from_millis(random.below(150) as u64));
                 ui.run_steps(2);
             }
-            let app = ui.state_mut();
-            if let Some(report) = app.report() {
-                assert_eq!(Ok(report.pos), app.session.position());
+            // After a move of the engine, the display may be one frame behind.
+            let up_to_date = |app: &FerrumApp| {
+                app.report().is_none_or(|report| Ok(report.pos) == app.session.position())
+            };
+            if !up_to_date(ui.state()) {
+                ui.step();
             }
+            assert!(up_to_date(ui.state()), "the analysis is about another position");
+            let app = ui.state_mut();
             check(&mut app.session, step % 16 == 0);
         }));
         if let Err(problem) = result {
