@@ -8,6 +8,7 @@ mod brilliance;
 mod data;
 mod notices;
 mod openings;
+mod rescore;
 mod rng;
 mod selfplay;
 mod stats;
@@ -27,6 +28,7 @@ Development tools for the Ferrum chess engine.
   tune       optimise the search parameters by self-play
   brilliant  measure how often the mode for brilliant moves finds one, and the cost
   selfplay   generate training positions from games against itself
+  rescore    judge such positions again, after the engine has become stronger
   train      train the evaluation network
   validate   measure the error of a network on games it does not know
   notices    collect the licences of all libraries in the application
@@ -43,6 +45,7 @@ fn main() {
         Some("tune") => tune::command(args),
         Some("brilliant") => brilliance::command(args),
         Some("selfplay") => selfplay::command(args),
+        Some("rescore") => rescore::command(args),
         Some("train") => train::command(args),
         Some("validate") => train::validate_command(args),
         Some("notices") => notices::command(args),

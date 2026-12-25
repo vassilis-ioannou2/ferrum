@@ -54,7 +54,8 @@ impl Parameter {
         }
         let number = |key| after(key)?.parse::<f64>().ok();
         let (start, min, max) = (number("default")?, number("min")?, number("max")?);
-        let spread = ((max - min) / 20.0).max(0.5);
+        // Smaller steps are lost in the noise of a few ten thousand games.
+        let spread = ((max - min) / 10.0).max(0.5);
         Some(Parameter { name: name.to_string(), start, value: start, min, max, spread })
     }
 }
@@ -187,6 +188,8 @@ impl Setup {
 }
 
 /// `screen --engine CMD --openings FILE --vary NAME=LOW:HIGH,... --tc nodes=N ...`
+///
+/// Settings that are joined by `+` instead of a comma are always changed together.
 pub fn screen_command(mut args: Args) {
     let vary = args.text("--vary").unwrap_or_else(|| fail("--vary: settings missing"));
     let seed: u64 = args.get("--seed", 1);
@@ -194,24 +197,22 @@ pub fn screen_command(mut args: Args) {
     args.done();
 
     struct Setting {
-        name: String,
-        values: [String; 2],
-        /// Results of the second value against the first.
+        options: Assignment,
+        /// Results of the second values against the first ones.
         tally: Tally,
     }
+    let parse = |text: &str| {
+        let (name, values) = text.split_once('=')?;
+        let (low, high) = values.split_once(':')?;
+        Some((name.trim().to_string(), [low.to_string(), high.to_string()]))
+    };
+    let expect =
+        |text| parse(text).unwrap_or_else(|| fail(format!("expected NAME=LOW:HIGH, not {text}")));
     let settings: Vec<Setting> = vary
         .split(',')
-        .map(|text| {
-            let parse = || {
-                let (name, values) = text.split_once('=')?;
-                let (low, high) = values.split_once(':')?;
-                Some(Setting {
-                    name: name.trim().into(),
-                    values: [low.into(), high.into()],
-                    tally: Tally::default(),
-                })
-            };
-            parse().unwrap_or_else(|| fail(format!("expected NAME=LOW:HIGH, not {text}")))
+        .map(|text| Setting {
+            options: text.split('+').map(expect).collect(),
+            tally: Tally::default(),
         })
         .collect();
 
@@ -223,9 +224,10 @@ pub fn screen_command(mut args: Args) {
             let mut options = Vec::new();
             let mut swapped = Vec::new();
             for setting in settings {
-                let [low, high] = setting.values.clone();
                 let swap = rng.below(2) == 0;
-                options.push((setting.name.clone(), if swap { [low, high] } else { [high, low] }));
+                for (name, [low, high]) in setting.options.iter().cloned() {
+                    options.push((name, if swap { [low, high] } else { [high, low] }));
+                }
                 swapped.push(swap);
             }
             (options, swapped)
@@ -243,8 +245,12 @@ pub fn screen_command(mut args: Args) {
     println!("{} games in {:.0}s", 2 * pairs, start.elapsed().as_secs_f64());
     for s in &settings {
         let (elo, margin) = s.tally.elo();
-        let [low, high] = &s.values;
-        println!("{:<24} {high:>6} against {low:<6} {elo:+6.1} ±{margin:.1}", s.name);
+        let (name, [low, high]) = &s.options[0];
+        let more = match s.options.len() {
+            1 => String::new(),
+            n => format!("  with {} more", n - 1),
+        };
+        println!("{name:<24} {high:>6} against {low:<6} {elo:+6.1} ±{margin:.1}{more}");
     }
 }
 
@@ -360,7 +366,7 @@ mod tests {
         let p = Parameter::from_option("name rfp_margin type spin default 78 min 30 max 150")
             .expect("a parameter");
         assert_eq!((p.name.as_str(), p.start, p.min, p.max), ("rfp_margin", 78.0, 30.0, 150.0));
-        assert!((p.spread - 6.0).abs() < 1e-9);
+        assert!((p.spread - 12.0).abs() < 1e-9);
         // Regular options must not be tuned.
         for option in [
             "name Hash type spin default 64 min 1 max 65536",

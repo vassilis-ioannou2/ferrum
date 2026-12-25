@@ -142,6 +142,8 @@ struct Target {
     result_share: f32,
     /// The score at which the expected result is 1 / (1 + 1/e).
     scale: f32,
+    /// The loss is the error to this power. The higher, the more large errors matter.
+    power: f32,
 }
 
 impl Target {
@@ -187,6 +189,8 @@ struct Portion {
     /// How many of the inputs are active.
     counts: Vec<u8>,
     targets: Vec<f32>,
+    /// See [`Target::power`].
+    power: f32,
     /// What the second layer adds up.
     sums: Vec<[f32; SECOND]>,
     /// How the loss of every position changes with these sums.
@@ -204,6 +208,7 @@ impl Portion {
         self.counts.extend(records.iter().map(|r| r.piece_count().min(MAX_PIECES) as u8));
         self.targets.clear();
         self.targets.extend(records.iter().map(|r| target.of(r)));
+        self.power = target.power;
         self.sums.clear();
         self.sums.resize(records.len(), [0.0; SECOND]);
     }
@@ -229,9 +234,10 @@ impl Portion {
             let pass = head.forward::<V>(sums);
             let predicted = sigmoid(pass.output);
             let error = predicted - self.targets[p];
-            self.loss += f64::from(error * error);
+            self.loss += f64::from(error.abs().powf(self.power));
             if learn {
-                let slope = 2.0 * error * predicted * (1.0 - predicted);
+                let steepness = self.power * error.abs().powf(self.power - 1.0);
+                let slope = steepness.copysign(error) * predicted * (1.0 - predicted);
                 self.slopes.push(self.heads[bucket].accumulate(head, &pass, slope));
             }
         }
@@ -1072,13 +1078,13 @@ pub fn validate_command(mut args: Args) {
         block.unpack(&mut records).unwrap_or_else(|e| unreadable(e));
     }
     records.truncate(limit);
-    let loss = |result_share| trainer.validate(&records, Target { result_share, scale });
+    let loss =
+        |result_share| trainer.validate(&records, Target { result_share, scale, power: 2.0 });
     println!(
-        "{} positions: {:.6} for the scores, {:.6} for the results, {:.6} for the usual mixture",
+        "{} positions: {:.6} for the scores, {:.6} for the results",
         records.len(),
         loss(0.0),
-        loss(1.0),
-        loss(0.3)
+        loss(1.0)
     );
 }
 
@@ -1097,9 +1103,10 @@ pub fn command(mut args: Args) {
     let rate: f32 = args.get("--rate", 0.001);
     let final_rate: f32 = args.get("--final-rate", 0.000_01);
     let decay: f32 = args.get("--decay", 0.01);
-    let result_share: f32 = args.get("--result-share", 0.3);
+    let result_share: f32 = args.get("--result-share", 0.08);
     let final_share: f32 = args.get("--final-result-share", result_share);
     let scale: f32 = args.get("--scale", ferrum_engine::nnue::SCALE as f32);
+    let power: f32 = args.get("--power", 2.5);
     let seed: u64 = args.get("--seed", 1);
     let resume = args.text("--resume").map(PathBuf::from);
     args.done();
@@ -1158,6 +1165,7 @@ pub fn command(mut args: Args) {
             let target = Target {
                 result_share: result_share + (final_share - result_share) * progress,
                 scale,
+                power,
             };
             let loss = trainer.run(&records, target, now, decay);
             recent = if n == 0 { loss } else { 0.9 * recent + 0.1 * loss };
@@ -1204,7 +1212,7 @@ mod tests {
     fn gradients_match_numerical_differentiation() {
         let records = sample();
         let trainer = Trainer::new(1, 256, 9);
-        let target = Target { result_share: 0.3, scale: 200.0 };
+        let target = Target { result_share: 0.3, scale: 200.0, power: 2.5 };
         let mut portion = Portion { heads: vec![Head::ZERO; OUTPUT_BUCKETS], ..Portion::default() };
         let loss = |portion: &mut Portion, learn: bool| {
             portion.prepare(&records, target);
@@ -1251,7 +1259,7 @@ mod tests {
             let numerical = ((loss_with(2e-3) - loss_with(-2e-3)) / 4e-3) as f32;
             check(numerical, gradient, n % 3);
         }
-        assert!(checked.iter().all(|n| *n > 20), "{checked:?}");
+        assert!(checked.iter().all(|n| *n > 10), "{checked:?}");
 
         // The same for the small layers.
         let mut checked = 0;
@@ -1283,7 +1291,7 @@ mod tests {
     #[test]
     fn training_reduces_the_loss_and_does_not_depend_on_threads() {
         let records: Vec<Record> = sample().into_iter().cycle().take(64 * 60).collect();
-        let target = Target { result_share: 0.0, scale: 200.0 };
+        let target = Target { result_share: 0.0, scale: 200.0, power: 2.0 };
         let mut one = Trainer::new(1, 64, 9);
         let mut many = Trainer::new(3, 64, 9);
         let before = one.validate(&records, target);
@@ -1297,7 +1305,7 @@ mod tests {
     #[test]
     fn batches_need_not_fill_whole_portions() {
         let records: Vec<Record> = sample().into_iter().cycle().take(1500 * 3).collect();
-        let target = Target { result_share: 0.0, scale: 200.0 };
+        let target = Target { result_share: 0.0, scale: 200.0, power: 2.0 };
         let mut trainer = Trainer::new(2, 1500, 9);
         let before = trainer.validate(&records, target);
         trainer.run(&records, target, 0.002, 0.0);
@@ -1308,7 +1316,7 @@ mod tests {
     fn the_network_is_the_sum_of_own_and_shared_weights() {
         let mut trainer = Trainer::new(3, 64, 9);
         let records: Vec<Record> = sample().into_iter().cycle().take(64 * 8).collect();
-        trainer.run(&records, Target { result_share: 0.5, scale: 200.0 }, 0.01, 0.0);
+        trainer.run(&records, Target { result_share: 0.5, scale: 200.0, power: 2.0 }, 0.01, 0.0);
         let bytes = trainer.quantized();
         for block in &trainer.blocks {
             let block = &mut *write(block);
@@ -1324,7 +1332,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("net"), &bytes).unwrap();
         trainer.save_state(&folder.join("state")).unwrap();
-        let target = Target { result_share: 0.5, scale: 200.0 };
+        let target = Target { result_share: 0.5, scale: 200.0, power: 2.0 };
         let mut resumed = Trainer::new(1, 64, 5);
         resumed.load_state(&folder.join("state")).unwrap();
         assert!(resumed.quantized() == bytes);

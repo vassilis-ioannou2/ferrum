@@ -71,7 +71,7 @@ fn solve() -> Vec<u8> {
                     (before, now) = (before.turned(), Bitboard(now.0.reverse_bits()));
                 }
                 let index = before.index();
-                now = now & escapes[index];
+                now &= escapes[index];
                 now.into_iter().for_each(|at| plies[entry(true, index, at)] = distance + 1);
                 escapes[index] ^= now;
             });
