@@ -333,6 +333,11 @@ impl Evaluator {
             // SAFETY: AVX2 has been detected.
             return unsafe { x86::output_avx2(mine, theirs, head) };
         }
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("dotprod") {
+            // SAFETY: the instructions have been detected.
+            return unsafe { arm::output_neon(mine, theirs, head) };
+        }
         output_portable(mine, theirs, head)
     }
 }
@@ -397,7 +402,7 @@ fn update_portable<'a>(
 #[repr(C, align(64))]
 struct Products([u8; 2 * PRODUCTS]);
 
-/// For processors without AVX2.
+/// For processors without the instructions used below.
 fn output_portable(mine: &Accumulator, theirs: &Accumulator, head: &Head) -> f32 {
     let mut products = Products([0; 2 * PRODUCTS]);
     let (first, second) = products.0.split_at_mut(PRODUCTS);
@@ -518,6 +523,66 @@ mod x86 {
         for (out, sum) in result.as_chunks_mut::<8>().0.iter_mut().zip(sums) {
             // SAFETY: a vector is as large as eight of these integers.
             unsafe { _mm256_storeu_si256(out.as_mut_ptr().cast(), sum) };
+        }
+        super::finish(&result, head)
+    }
+}
+
+/// For ARM processors, above all those in Macs.
+#[cfg(target_arch = "aarch64")]
+mod arm {
+    use super::{Accumulator, FEATURE_UNIT, Head, PRODUCT_SHIFT, PRODUCTS, Products, SECOND};
+    use std::arch::aarch64::*;
+
+    /// Like [`super::output_portable`].
+    #[target_feature(enable = "neon,dotprod")]
+    pub fn output_neon(mine: &Accumulator, theirs: &Accumulator, head: &Head) -> f32 {
+        let zero = vdupq_n_s16(0);
+        let unit = vdupq_n_s16(FEATURE_UNIT as i16);
+        let limited = |x: &[i16; 8]| {
+            // SAFETY: the array is as large as the vector.
+            let x = unsafe { vld1q_s16(x.as_ptr()) };
+            vminq_s16(vmaxq_s16(x, zero), unit)
+        };
+        // This instruction shifts by 15 and rounds.
+        let multiply = |a, b| vqrdmulhq_s16(vshlq_n_s16::<{ 15 - PRODUCT_SHIFT }>(a), b);
+
+        let mut products = Products([0; 2 * PRODUCTS]);
+        let (first, second) = products.0.split_at_mut(PRODUCTS);
+        for (view, products) in [(mine, first), (theirs, second)] {
+            let (left, right) = view.0.split_at(PRODUCTS);
+            let left = left.as_chunks::<8>().0.as_chunks::<2>().0;
+            let right = right.as_chunks::<8>().0.as_chunks::<2>().0;
+            for ((out, a), b) in products.as_chunks_mut::<16>().0.iter_mut().zip(left).zip(right) {
+                let low = multiply(limited(&a[0]), limited(&b[0]));
+                let high = multiply(limited(&a[1]), limited(&b[1]));
+                let packed = vqmovun_high_s16(vqmovun_s16(low), high);
+                // SAFETY: the array is as large as the vector.
+                unsafe { vst1q_u8(out.as_mut_ptr(), packed) };
+            }
+        }
+
+        let bias = head.second_bias.as_chunks::<4>().0;
+        // SAFETY: a vector is as large as four of these integers.
+        let load = |x: &[i32; 4]| unsafe { vld1q_s32(x.as_ptr()) };
+        let mut sums: [int32x4_t; SECOND / 4] = std::array::from_fn(|i| load(&bias[i]));
+        for (four, weights) in products.0.as_chunks::<4>().0.iter().zip(&head.second) {
+            let four = i32::from_le_bytes(*four);
+            // Often none of them is active.
+            if four != 0 {
+                // With seven bits, they are the same with and without a sign.
+                let four = vreinterpretq_s8_s32(vdupq_n_s32(four));
+                for (sum, weights) in sums.iter_mut().zip(weights.as_chunks::<4>().0) {
+                    // SAFETY: the array is as large as the vector.
+                    let weights = unsafe { vld1q_s8(weights.as_ptr().cast()) };
+                    *sum = vdotq_s32(*sum, four, weights);
+                }
+            }
+        }
+        let mut result = [0; SECOND];
+        for (out, sum) in result.as_chunks_mut::<4>().0.iter_mut().zip(sums) {
+            // SAFETY: a vector is as large as four of these integers.
+            unsafe { vst1q_s32(out.as_mut_ptr(), sum) };
         }
         super::finish(&result, head)
     }
@@ -665,6 +730,12 @@ mod tests {
             if std::arch::is_x86_feature_detected!("avx2") {
                 // SAFETY: AVX2 has been detected.
                 let fast = unsafe { x86::output_avx2(&mine, &theirs, &head) };
+                assert_eq!(fast.to_bits(), expected.to_bits(), "{fast} {expected}");
+            }
+            #[cfg(target_arch = "aarch64")]
+            if std::arch::is_aarch64_feature_detected!("dotprod") {
+                // SAFETY: the instructions have been detected.
+                let fast = unsafe { arm::output_neon(&mine, &theirs, &head) };
                 assert_eq!(fast.to_bits(), expected.to_bits(), "{fast} {expected}");
             }
             assert!(expected.is_finite());

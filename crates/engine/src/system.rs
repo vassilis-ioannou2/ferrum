@@ -92,7 +92,51 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::Memory;
+    use std::ptr::null_mut;
+
+    unsafe extern "C" {
+        /// Stands for this computer.
+        fn mach_host_self() -> libc::mach_port_t;
+    }
+
+    pub fn memory() -> Option<Memory> {
+        let mut total = 0u64;
+        let mut size = size_of_val(&total);
+        // SAFETY: the system writes a number of this size.
+        let known = unsafe {
+            let total = (&raw mut total).cast();
+            libc::sysctlbyname(c"hw.memsize".as_ptr(), total, &mut size, null_mut(), 0)
+        } == 0;
+        // SAFETY: it consists of numbers, which may be zero.
+        let mut pages: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+        let mut size = libc::HOST_VM_INFO64_COUNT;
+        // SAFETY: the system fills in a structure of this kind and size.
+        let counted = unsafe {
+            let pages = (&raw mut pages).cast();
+            libc::host_statistics64(mach_host_self(), libc::HOST_VM_INFO64, pages, &mut size)
+        } == libc::KERN_SUCCESS;
+        // SAFETY: only asks for a number.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        // What programs have written, what the system needs, and what has been compressed.
+        // Everything else can be read again from the disk.
+        let written = pages.internal_page_count.saturating_sub(pages.purgeable_count);
+        let used = [written, pages.wire_count, pages.compressor_page_count];
+        let used = used.into_iter().map(u64::from).sum::<u64>() * page;
+        let megabytes = |bytes: u64| (bytes >> 20) as usize;
+        (known && counted).then(|| Memory {
+            total: megabytes(total),
+            available: megabytes(total.saturating_sub(used)),
+        })
+    }
+
+    /// macOS does so by itself: what the user looks at or waits for always goes first.
+    pub fn give_way() {}
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 mod platform {
     pub fn memory() -> Option<super::Memory> {
         None
@@ -106,7 +150,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     fn the_computer_has_memory() {
         let memory = memory().unwrap();
         assert!(memory.total > 100, "{memory:?}");

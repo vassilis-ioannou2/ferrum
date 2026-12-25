@@ -19,8 +19,9 @@ use crate::sound::{Sound, Sounds};
 use crate::theme;
 use crate::widgets::{dim, divider, flat_button, icon_button, toggle_button};
 use eframe::egui::{
-    self, Align, CentralPanel, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers, Panel,
-    Rect, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2, ViewportCommand, vec2,
+    self, Align, CentralPanel, Color32, CornerRadius, Frame, Key, KeyboardShortcut, Layout, Margin,
+    Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2,
+    ViewportCommand, vec2,
 };
 use egui_phosphor::regular as icons;
 use ferrum_core::{
@@ -818,6 +819,11 @@ impl FerrumApp {
     /// What concerns the game as a whole, and the settings.
     fn toolbar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        // Macs have a key of their own for this.
+        let with_key = |text: &str, key: Key| {
+            let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, key);
+            format!("{text} ({})", ctx.format_shortcut(&shortcut))
+        };
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let (square, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
@@ -826,25 +832,28 @@ impl FerrumApp {
             ui.label(RichText::new("Ferrum").font(theme::bold(17.0)).color(theme::ACCENT));
             ui.add_space(12.0);
             if flat_button(ui, icons::ARROWS_COUNTER_CLOCKWISE, "Reset", true)
-                .on_hover_text("Put all pieces back and start again (Ctrl+N)")
+                .on_hover_text(with_key("Put all pieces back and start again", Key::N))
                 .clicked()
             {
                 self.new_game();
             }
             if flat_button(ui, icons::ARROW_U_UP_LEFT, "Undo", self.session.can_undo())
-                .on_hover_text("Take the last move back, as if it had never been played (Ctrl+Z)")
+                .on_hover_text(with_key(
+                    "Take the last move back, as if it had never been played",
+                    Key::Z,
+                ))
                 .clicked()
             {
                 self.undo();
             }
             if flat_button(ui, icons::ARROW_U_UP_RIGHT, "Redo", self.session.can_redo())
-                .on_hover_text("Bring back what was taken back (Ctrl+Y)")
+                .on_hover_text(with_key("Bring back what was taken back", Key::Y))
                 .clicked()
             {
                 self.redo();
             }
             if flat_button(ui, icons::COPY, "Copy FEN", true)
-                .on_hover_text("Copy the position on the board as text (Ctrl+C)")
+                .on_hover_text(with_key("Copy the position on the board as text", Key::C))
                 .clicked()
             {
                 self.copy_fen(&ctx);
@@ -856,7 +865,10 @@ impl FerrumApp {
                 self.copy_pgn(&ctx);
             }
             if flat_button(ui, icons::CLIPBOARD_TEXT, "Paste", true)
-                .on_hover_text("Load a position (FEN) or game (PGN) that you copied (Ctrl+V)")
+                .on_hover_text(with_key(
+                    "Load a position (FEN) or game (PGN) that you copied",
+                    Key::V,
+                ))
                 .clicked()
             {
                 ctx.send_viewport_cmd(ViewportCommand::RequestPaste);

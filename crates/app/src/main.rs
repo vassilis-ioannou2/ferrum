@@ -27,12 +27,16 @@ Environment:
 fn run(renderer: Renderer, file: Option<PathBuf>, started: &Cell<bool>) -> eframe::Result {
     let storage = Storage::standard();
     let settings = storage.settings.as_deref().map(Settings::load).unwrap_or_default();
+    // The application folders of a Mac bring their own icon.
+    let bundled = cfg!(target_os = "macos")
+        && std::env::current_exe().is_ok_and(|path| path.ends_with("Contents/MacOS/Ferrum"));
+    let icon = if bundled { egui::IconData::default() } else { icon::render(256) };
     let options = NativeOptions {
         renderer,
         viewport: egui::ViewportBuilder::default()
             .with_title("Ferrum")
             .with_app_id("ferrum")
-            .with_icon(icon::render(256))
+            .with_icon(icon)
             .with_inner_size(settings.window)
             .with_maximized(settings.maximized)
             .with_min_inner_size(MIN_WINDOW),
@@ -73,9 +77,14 @@ fn report_crashes() {
                 "Ferrum has to close because of an internal error. The game will be back at the \
                  next start.\n\n{info}"
             );
-            // On its own thread, since the dialog would otherwise process window
-            // events that the interrupted application cannot handle.
-            let _ = std::thread::spawn(move || complain(&message)).join();
+            if cfg!(target_os = "macos") {
+                // Macs only allow it here. The system itself shows the dialog.
+                complain(&message);
+            } else {
+                // On its own thread, since the dialog would otherwise process window
+                // events that the interrupted application cannot handle.
+                let _ = std::thread::spawn(move || complain(&message)).join();
+            }
         }
     }));
 }
@@ -98,12 +107,13 @@ fn main() -> ExitCode {
 
     report_crashes();
     // Windows always has DirectX, but often no OpenGL, for example in virtual
-    // machines. On Linux it is the other way round: OpenGL works everywhere,
-    // whereas Vulkan leaves the window black on some remote desktops.
+    // machines. Macs have Metal, and OpenGL is only there for old programs. On
+    // Linux it is the other way round: OpenGL works everywhere, whereas Vulkan
+    // leaves the window black on some remote desktops.
     let renderers = match std::env::var("FERRUM_RENDERER").as_deref() {
         Ok("gpu") => &[Renderer::Wgpu][..],
         Ok("opengl") => &[Renderer::Glow],
-        _ if cfg!(windows) => &[Renderer::Wgpu, Renderer::Glow],
+        _ if cfg!(any(windows, target_os = "macos")) => &[Renderer::Wgpu, Renderer::Glow],
         _ => &[Renderer::Glow, Renderer::Wgpu],
     };
     let mut problems = Vec::new();

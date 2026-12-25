@@ -18,7 +18,8 @@ pub struct Storage {
 
 impl Storage {
     /// The usual places for the current user: `~/.config/ferrum` and
-    /// `~/.local/share/ferrum` on Linux, `%APPDATA%\Ferrum` on Windows.
+    /// `~/.local/share/ferrum` on Linux, `%APPDATA%\Ferrum` on Windows and
+    /// `~/Library/Application Support/Ferrum` on a Mac.
     pub fn standard() -> Storage {
         match directories::ProjectDirs::from("", "", "Ferrum") {
             Some(dirs) => Storage {
