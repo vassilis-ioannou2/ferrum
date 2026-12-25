@@ -70,8 +70,8 @@ params! {
     /// Reverse futility: how far above beta the evaluation has to be per depth.
     rfp_margin = 78, 30..=150;
     rfp_improving = 70, 0..=150;
-    razor_base = 260, 100..=600;
-    razor_slope = 230, 50..=500;
+    /// The same if the opponent's last move has made things worse for them.
+    rfp_worsening = 0, -60..=60;
 
     /// Depth reduction after a null move, in 1024ths of a ply.
     null_base = 4096, 2048..=6144;
@@ -91,6 +91,7 @@ params! {
     lmr_non_pv = 700, 0..=2500;
     lmr_cut_node = 1700, 0..=3500;
     lmr_not_improving = 700, 0..=2000;
+    lmr_noisy = 1024, 0..=2500;
     lmr_was_pv = 1200, 0..=2500;
     lmr_noisy_table_move = 900, 0..=2500;
     lmr_child_cutoffs = 900, 0..=2500;
@@ -109,6 +110,8 @@ params! {
     futility_slope = 95, 30..=200;
     history_pruning = 3300, 1000..=8000;
     see_quiet = 24, 5..=80;
+    /// How much more a quiet move with a good history may lose.
+    see_history = 60, 0..=200;
     see_noisy = 95, 30..=200;
 
     singular_margin = 16, 4..=48;
@@ -121,40 +124,42 @@ params! {
     history_malus_slope = 170, 50..=400;
     history_malus_offset = 80, 0..=400;
     history_malus_max = 1500, 600..=4000;
+    /// How much smaller the penalty is for each quiet move that was tried before.
+    malus_decay = 40, 0..=160;
+    /// How much larger it is for the first one, which looked like the best move.
+    malus_first = 300, 0..=1024;
+    /// The penalty for captures compared to that for quiet moves, in 1024ths.
+    malus_noisy = 1024, 256..=2500;
+    /// What is left of the main history when a new search begins, in 1024ths.
+    history_keep = 768, 0..=1024;
 
+    /// The reward if the best move only improved the result without exceeding the limit.
+    exact_bonus = 1024, 0..=2048;
     /// Reward for a quiet move that left the opponent without a good answer.
     refuter_bonus = 700, 0..=2500;
+    /// The same for its history as a reply to the moves before.
+    refuter_reply_bonus = 950, 0..=2500;
+    /// And with the pawn structure.
+    refuter_pawn_bonus = 700, 0..=2500;
+    /// The change after a move has been searched a second time with more depth.
+    research_bonus = 1024, 0..=2500;
+    /// Penalty for a quiet move that was among the first ones and refuted at once.
+    early_malus = 700, 0..=2048;
     eval_bonus = 90, 0..=300;
     eval_bonus_max = 700, 0..=2500;
     hindsight_margin = 180, 40..=400;
 
     /// Weights of what the search has learned about the evaluation's errors, in
-    /// 1024ths: by pawns, minor pieces, other pieces and the last two moves.
+    /// 1024ths: by pawns, minor pieces, other pieces, the last two moves, and the last one
+    /// together with the one three plies before it.
     correct_pawns = 512, 0..=1536;
     correct_minors = 512, 0..=1536;
     correct_pieces = 512, 0..=1536;
     correct_moves = 512, 0..=1536;
+    correct_plan = 512, 0..=1536;
+    /// How fast it learns, in 1024ths.
+    correct_speed = 2800, 512..=6144;
 
     qs_futility = 180, 50..=400;
     aspiration = 14, 5..=50;
-
-    // EXPERIMENTS: all of them are off at their default values.
-    x_low_ply = 0, 0..=4096;
-    x_root_order = 0, 0..=1;
-    x_plan6 = 0, 0..=2048;
-    x_lmr_window = 0, 0..=3000;
-    x_cut_agree = 0, 0..=1;
-    x_aspiration_scale = 0, 0..=100;
-    x_qs_moves = 64, 1..=64;
-    x_qs_see = 0, 0..=100;
-    x_early_malus = 0, 0..=2048;
-    x_refuter_cont = 0, 0..=2048;
-    x_rfp_uncertain = 0, 0..=64;
-    x_lmr_bad_noisy = 0, 0..=2000;
-    x_big_bonus = 0, 0..=2;
-    x_learn_exact = 0, 0..=1;
-    x_singular_depth = 7, 4..=10;
-    x_iir_depth = 4, 2..=8;
-    x_probcut_depth = 5, 3..=8;
-    x_rfp_depth = 9, 6..=16;
 }

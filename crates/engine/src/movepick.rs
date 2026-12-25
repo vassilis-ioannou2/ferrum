@@ -21,7 +21,6 @@ pub struct ScoredMove {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
-    Given,
     TableMove,
     GenerateNoisy,
     GoodNoisy,
@@ -47,22 +46,11 @@ pub struct MovePicker {
     /// Captures below this exchange value count as bad. Without a value, the
     /// threshold depends on the capture history of each move.
     threshold: Option<i32>,
-    ply: usize,
 }
 
 impl MovePicker {
-    /// Exactly these moves in this order.
-    pub fn given(moves: impl Iterator<Item = Move>, arena: &mut Vec<ScoredMove>) -> MovePicker {
-        let mut picker = Self::new(Move::NONE, 0, arena);
-        arena.extend(moves.map(|mv| ScoredMove { mv, score: 0, history: 0 }));
-        picker.stage = Stage::Given;
-        picker.current = picker.base;
-        picker.end = arena.len();
-        picker
-    }
-
     /// All moves, for the main search and for escaping checks.
-    pub fn new(table_move: Move, ply: usize, arena: &[ScoredMove]) -> MovePicker {
+    pub fn new(table_move: Move, arena: &[ScoredMove]) -> MovePicker {
         MovePicker {
             stage: Stage::TableMove,
             table_move,
@@ -73,7 +61,6 @@ impl MovePicker {
             quiets: true,
             bad_noisy: true,
             threshold: None,
-            ply,
         }
     }
 
@@ -83,7 +70,7 @@ impl MovePicker {
             quiets: false,
             bad_noisy: false,
             threshold: Some(threshold),
-            ..Self::new(table_move, usize::MAX, arena)
+            ..Self::new(table_move, arena)
         }
     }
 
@@ -108,22 +95,6 @@ impl MovePicker {
     ) -> Option<ScoredMove> {
         loop {
             match self.stage {
-                Stage::Given => {
-                    if self.current == self.end {
-                        self.stage = Stage::Done;
-                        continue;
-                    }
-                    self.current += 1;
-                    let mv = arena[self.current - 1].mv;
-                    if let Some(piece) = pos.piece_at(mv.from()) {
-                        let history = if mv.is_noisy() {
-                            history.capture_score(pos, piece, mv)
-                        } else {
-                            history.quiet_scorer(pos, previous, usize::MAX).score(piece, mv)
-                        };
-                        return Some(ScoredMove { mv, score: 0, history });
-                    }
-                }
                 Stage::TableMove => {
                     self.stage = Stage::GenerateNoisy;
                     let mv = self.table_move;
@@ -133,7 +104,7 @@ impl MovePicker {
                         let history = if mv.is_noisy() {
                             history.capture_score(pos, piece, mv)
                         } else {
-                            history.quiet_scorer(pos, previous, usize::MAX).score(piece, mv)
+                            history.quiet_scorer(pos, previous).score(piece, mv)
                         };
                         return Some(ScoredMove { mv, score: 0, history });
                     }
@@ -252,7 +223,7 @@ impl MovePicker {
         let us = pos.turn();
         let checks = check_squares(pos);
         let danger = lesser_attacks(pos, !us);
-        let scorer = history.quiet_scorer(pos, previous, self.ply);
+        let scorer = history.quiet_scorer(pos, previous);
         for &mv in list {
             if mv == self.table_move {
                 continue;
@@ -260,7 +231,7 @@ impl MovePicker {
             let Some(piece) = pos.piece_at(mv.from()) else { continue };
             let kind = piece.kind().idx();
             let history = scorer.score(piece, mv);
-            let mut score = history + scorer.low_score(mv);
+            let mut score = history;
             if checks[kind].has(mv.to()) && pos.see_ge(mv, -SEE_VALUES[0], &SEE_VALUES) {
                 score += params::order_check();
             }
@@ -327,7 +298,7 @@ mod tests {
     #[test]
     fn all_moves_exactly_once() {
         let history = History::new();
-        let previous = [NO_MOVE; 4];
+        let previous = [NO_MOVE; 3];
         for fen in [
             ferrum_core::START_FEN,
             "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
@@ -342,7 +313,7 @@ mod tests {
             choices.extend_from_slice(&pos.legal_moves());
             for table_move in choices {
                 let mut arena = vec![ScoredMove { mv: Move::NONE, score: 7, history: 0 }];
-                let mut picker = MovePicker::new(table_move, 0, &arena);
+                let mut picker = MovePicker::new(table_move, &arena);
                 let mut seen = Vec::new();
                 while let Some(m) = picker.next(&pos, &mut arena, &history, &previous) {
                     seen.push(m.mv.to_bits());
@@ -366,7 +337,7 @@ mod tests {
         let mut arena = Vec::new();
         let mut picker = MovePicker::noisy(Move::NONE, 0, &arena);
         let mut seen = Vec::new();
-        while let Some(m) = picker.next(&pos, &mut arena, &history, &[NO_MOVE; 4]) {
+        while let Some(m) = picker.next(&pos, &mut arena, &history, &[NO_MOVE; 3]) {
             seen.push(m.mv.to_string());
         }
         assert_eq!(seen, ["e4d5"]);

@@ -28,7 +28,7 @@ pub const MAX_DEPTH: i32 = 128;
 
 /// Stack entries in front of the root, so that looking back a few plies is
 /// always possible.
-const BEFORE_ROOT: usize = 6;
+const BEFORE_ROOT: usize = 4;
 
 /// Nodes between two looks at the clock.
 const POLL_INTERVAL: u64 = 512;
@@ -191,8 +191,6 @@ pub(crate) struct Searcher<'a> {
     pub completed_depth: i32,
     /// Null moves are off until this ply while one is being verified.
     null_min_ply: usize,
-    /// Width of the window at the root.
-    root_delta: i32,
 }
 
 impl<'a> Searcher<'a> {
@@ -227,9 +225,7 @@ impl<'a> Searcher<'a> {
             None => u64::MAX,
         };
         evaluator.reset(pos);
-        if p::x_low_ply() > 0 {
-            history.forget_low_plies();
-        }
+        history.fade();
         let restricted = root_moves.len() < pos.legal_moves().len();
         Searcher {
             id,
@@ -250,7 +246,6 @@ impl<'a> Searcher<'a> {
             root_depth: 0,
             completed_depth: 0,
             null_min_ply: 0,
-            root_delta: 1,
         }
     }
 
@@ -262,13 +257,13 @@ impl<'a> Searcher<'a> {
     #[inline(always)]
     fn previous(&self, ply: usize) -> Previous {
         let at = ply + BEFORE_ROOT;
-        [1, 2, 4, 6].map(|back| self.frames[at - back].moved)
+        [1, 2, 4].map(|back| self.frames[at - back].moved)
     }
 
     /// The same for the position before; the root has none.
     #[inline(always)]
     fn previous_before(&self, ply: usize) -> Previous {
-        if ply == 0 { [NO_MOVE; 4] } else { self.previous(ply - 1) }
+        if ply == 0 { [NO_MOVE; 3] } else { self.previous(ply - 1) }
     }
 
     // ----- iterative deepening ---------------------------------------------
@@ -348,9 +343,6 @@ impl<'a> Searcher<'a> {
     fn aspiration(&mut self, pos: &Position, depth: i32) {
         let expected = self.root_moves[self.pv_index].previous;
         let mut delta = p::aspiration();
-        if expected != -INFINITE && !is_mate(expected) {
-            delta += expected.abs() * p::x_aspiration_scale() / 1024;
-        }
         let (mut alpha, mut beta) = (-INFINITE, INFINITE);
         if depth >= 4 && !is_mate(expected) {
             alpha = (expected - delta).max(-INFINITE);
@@ -359,7 +351,6 @@ impl<'a> Searcher<'a> {
         let mut reduction = 0;
         loop {
             let depth = (depth - reduction).max(1);
-            self.root_delta = beta - alpha;
             let score = self.search::<Root>(pos, 0, alpha, beta, depth, false);
             let index = self.pv_index;
             self.root_moves[index..].sort_by_key(|m| std::cmp::Reverse(m.score));
@@ -643,7 +634,6 @@ impl<'a> Searcher<'a> {
             && e.depth >= depth + i32::from(e.score >= beta)
             && (if e.score >= beta { e.bound.is_lower() } else { e.bound.is_upper() })
             && pos.halfmove_clock() < 90
-            && (p::x_cut_agree() == 0 || cut_node == (e.score >= beta) || depth > 5)
         {
             if e.score >= beta
                 && e.mv.is_some()
@@ -652,9 +642,8 @@ impl<'a> Searcher<'a> {
             {
                 self.history.update_quiet(pos, piece, e.mv, &previous, bonus(depth));
             }
-            if e.score >= beta && p::x_early_malus() > 0 {
-                let before = self.frames[ply + BEFORE_ROOT - 1].summary();
-                self.blame_early_move(before, ply, depth);
+            if e.score >= beta {
+                self.blame_early_move(ply, depth);
             }
             return e.score;
         }
@@ -720,7 +709,7 @@ impl<'a> Searcher<'a> {
         }
 
         // Is the position getting better for us?
-        let improving = !in_check && {
+        let mut improving = !in_check && {
             let two_ago = self.frames[ply + BEFORE_ROOT - 2].eval;
             let four_ago = self.frames[ply + BEFORE_ROOT - 4].eval;
             if two_ago != NONE {
@@ -734,22 +723,17 @@ impl<'a> Searcher<'a> {
         if !N::PV && !in_check && excluded.is_none() {
             // Reverse futility: so far ahead that a shallow search will not
             // change the outcome.
-            if depth <= p::x_rfp_depth()
+            if depth <= 9
+                && !was_pv
                 && eval < MATE_BOUND
                 && beta > -MATE_BOUND
-                && eval - p::rfp_margin() * depth + p::rfp_improving() * i32::from(improving)
-                    - correction.abs() * p::x_rfp_uncertain() / 16
+                && eval - p::rfp_margin() * depth
+                    + p::rfp_improving() * i32::from(improving)
+                    + p::rfp_worsening()
+                        * i32::from(before.eval != NONE && static_eval > -before.eval)
                     >= beta
             {
                 return beta + (eval - beta) / 3;
-            }
-
-            // Razoring: so far behind that only tactics could help.
-            if depth <= 4 && eval + p::razor_base() + p::razor_slope() * depth * depth < alpha {
-                let value = self.quiescence::<NonPv>(pos, ply, alpha, alpha + 1);
-                if value <= alpha && !is_mate(value) {
-                    return value;
-                }
             }
 
             // Null move: if passing is good enough, a real move will be too.
@@ -805,13 +789,11 @@ impl<'a> Searcher<'a> {
             }
         }
 
+        improving |= !in_check && static_eval >= beta;
+
         // Without a move to try first the full depth is not worth its price; the
         // next iteration will have one.
-        if depth >= p::x_iir_depth()
-            && excluded.is_none()
-            && (N::PV || cut_node)
-            && table_move.is_none()
-        {
+        if depth >= 4 && excluded.is_none() && (N::PV || cut_node) && table_move.is_none() {
             depth -= 1;
         }
 
@@ -821,7 +803,7 @@ impl<'a> Searcher<'a> {
             beta + p::probcut_margin() - p::probcut_improving() * i32::from(improving);
         if !N::PV
             && !in_check
-            && depth >= p::x_probcut_depth()
+            && depth >= 5
             && excluded.is_none()
             && !is_mate(beta)
             && !entry
@@ -895,16 +877,7 @@ impl<'a> Searcher<'a> {
         let mut noisies = Tried::new();
         self.frame(ply + 1).extensions = self.frame(ply).extensions;
 
-        let mut picker = if N::ROOT && p::x_root_order() > 0 && self.root_depth >= 4 {
-            // The best move of the last iteration, then the others by how much
-            // work it took to refute them.
-            let others = &mut self.root_moves[self.pv_index + 1..];
-            others.sort_by_key(|m| (std::cmp::Reverse(m.score), std::cmp::Reverse(m.nodes)));
-            let order = self.root_moves[self.pv_index..].iter().map(|m| m.mv);
-            MovePicker::given(order, &mut self.moves)
-        } else {
-            MovePicker::new(table_move, ply, &self.moves)
-        };
+        let mut picker = MovePicker::new(table_move, &self.moves);
         while let Some(m) = picker.next(pos, &mut self.moves, self.history, &previous) {
             let (mv, history) = (m.mv, m.history);
             if mv == excluded {
@@ -937,20 +910,17 @@ impl<'a> Searcher<'a> {
                         picker.skip_quiets();
                     }
                     // The move is unlikely to bring us back into the window.
-                    if !in_check
-                        && !gives_check
-                        && reduced <= 8
-                        && static_eval + p::futility_base() + p::futility_slope() * reduced <= alpha
-                    {
+                    let hope = static_eval + p::futility_base() + p::futility_slope() * reduced;
+                    if !in_check && !gives_check && reduced <= 8 && hope <= alpha {
                         picker.skip_quiets();
                         continue;
                     }
                     if reduced <= 5 && history < -p::history_pruning() * depth {
                         continue;
                     }
-                    if reduced <= 8
-                        && !pos.see_ge(mv, -p::see_quiet() * reduced * reduced, &SEE_VALUES)
-                    {
+                    let threshold =
+                        -p::see_quiet() * reduced * reduced - history * p::see_history() / 16384;
+                    if reduced <= 8 && !pos.see_ge(mv, threshold.min(0), &SEE_VALUES) {
                         continue;
                     }
                 } else {
@@ -968,7 +938,7 @@ impl<'a> Searcher<'a> {
             if !N::ROOT
                 && mv == table_move
                 && excluded.is_none()
-                && depth >= p::x_singular_depth()
+                && depth >= 6
                 && (ply as i32) < 2 * self.root_depth
                 && let Some(e) = entry
                 && e.depth >= depth - 3
@@ -1023,14 +993,7 @@ impl<'a> Searcher<'a> {
                 if quiet {
                     reduction -= history * 1024 / p::lmr_history();
                 } else {
-                    reduction -= 1024 + history * 1024 / p::lmr_noisy_history();
-                    if p::x_lmr_bad_noisy() > 0 && picker.in_bad_noisy() {
-                        reduction += p::x_lmr_bad_noisy();
-                    }
-                }
-                if N::PV {
-                    reduction -=
-                        p::x_lmr_window() * (beta - alpha).min(self.root_delta) / self.root_delta;
+                    reduction -= p::lmr_noisy() + history * 1024 / p::lmr_noisy_history();
                 }
                 if !N::PV {
                     reduction += p::lmr_non_pv();
@@ -1055,7 +1018,6 @@ impl<'a> Searcher<'a> {
                 }
                 // Where the evaluation is known to be unreliable, look closer.
                 reduction -= correction.abs() * p::lmr_uncertain();
-
                 let reduced = (new_depth - reduction / 1024).clamp(1.min(new_depth), new_depth);
                 self.frame(ply).reduction = new_depth - reduced;
                 value = -self.search::<NonPv>(&next, ply + 1, -alpha - 1, -alpha, reduced, true);
@@ -1077,6 +1039,7 @@ impl<'a> Searcher<'a> {
                     }
                     if quiet {
                         let change = if value <= alpha { -malus(depth) } else { bonus(depth) };
+                        let change = change * p::research_bonus() / 1024;
                         self.history.update_continuation(piece, mv, &previous, change);
                     }
                 }
@@ -1156,38 +1119,42 @@ impl<'a> Searcher<'a> {
 
         // ----- learning -----
         if best_move.is_some()
-            && (best >= beta || p::x_learn_exact() > 0)
             && let Some(piece) = pos.piece_at(best_move.from())
         {
             let malus = -malus(depth);
-            let bonus = bonus(depth + p::x_big_bonus() * i32::from(best > beta + 80));
+            let share = if best >= beta { 1024 } else { p::exact_bonus() };
+            let bonus = bonus(depth) * share / 1024;
             if best_move.is_noisy() {
                 self.history.update_capture(pos, piece, best_move, bonus);
             } else {
                 self.history.update_quiet(pos, piece, best_move, &previous, bonus);
-                self.history.update_low(ply, best_move, bonus);
-                for &(piece, mv) in quiets.as_slice() {
+                for (i, &(piece, mv)) in quiets.as_slice().iter().enumerate() {
+                    let malus = match i {
+                        0 => malus - p::malus_first(),
+                        _ => (malus + i as i32 * p::malus_decay()).min(0),
+                    };
                     self.history.update_quiet(pos, piece, mv, &previous, malus);
-                    self.history.update_low(ply, mv, malus);
                 }
             }
-            if best >= beta && p::x_early_malus() > 0 {
-                self.blame_early_move(before, ply, depth);
+            if best >= beta {
+                self.blame_early_move(ply, depth);
             }
             for &(piece, mv) in noisies.as_slice() {
+                let malus = malus * p::malus_noisy() / 1024;
                 self.history.update_capture(pos, piece, mv, malus);
             }
         } else if !N::ROOT && best_move.is_none() && before.mv.is_some() && !before.mv.is_noisy() {
-            // Nothing works against the previous move, so it was a good one.
-            let reward = bonus(depth) * p::refuter_bonus() / 1024;
+            // Nothing works against the previous move, so it was a good one, and should
+            // not have been tried as late as it was.
+            let late = 1 + i32::from(before.count > 8);
+            let reward = bonus(depth) * p::refuter_bonus() * late / 1024;
             self.history.update_main(!us, before.slot, before.mv, reward);
-            if p::x_refuter_cont() > 0 {
-                let reward = bonus(depth) * p::x_refuter_cont() / 1024;
-                let earlier = self.previous_before(ply);
-                self.history.update_continuation_at(before.moved, &earlier, reward);
-            }
+            let reward = bonus(depth) * p::refuter_reply_bonus() / 1024;
+            let earlier = self.previous_before(ply);
+            self.history.update_continuation_at(before.moved, &earlier, reward);
+            let reward = bonus(depth) * p::refuter_pawn_bonus() / 1024;
+            self.history.update_pawn(before.slot, before.moved, reward);
         }
-
         let partial = N::ROOT && (self.pv_index > 0 || self.restricted);
         if excluded.is_none() && !partial {
             let bound = if best >= beta {
@@ -1222,11 +1189,12 @@ impl<'a> Searcher<'a> {
         best
     }
 
-    /// The previous move was quiet, one of the first tried, and has just been
-    /// refuted: it should not have been tried that early.
-    fn blame_early_move(&mut self, before: Before, ply: usize, depth: i32) {
+    /// The position after a move has just turned out to be good for the other side. If
+    /// the move was quiet and one of the first, it should not have been tried that early.
+    fn blame_early_move(&mut self, ply: usize, depth: i32) {
+        let before = self.frames[ply + BEFORE_ROOT - 1].summary();
         if before.mv.is_some() && !before.mv.is_noisy() && before.count <= 2 {
-            let penalty = -malus(depth + 1) * p::x_early_malus() / 1024;
+            let penalty = -malus(depth + 1) * p::early_malus() / 1024;
             let earlier = self.previous_before(ply);
             self.history.update_continuation_at(before.moved, &earlier, penalty);
         }
@@ -1331,25 +1299,13 @@ impl<'a> Searcher<'a> {
         };
         let mut best_move = Move::NONE;
         let mut picker = if in_check {
-            MovePicker::new(table_move, usize::MAX, &self.moves)
+            MovePicker::new(table_move, &self.moves)
         } else {
-            MovePicker::noisy(table_move, -p::x_qs_see(), &self.moves)
+            MovePicker::noisy(table_move, 0, &self.moves)
         };
-        let mut count = 0;
-        let before = self.frames[ply + BEFORE_ROOT - 1].mv;
         while let Some(m) = picker.next(pos, &mut self.moves, self.history, &previous) {
             let mv = m.mv;
             let Some(piece) = pos.piece_at(mv.from()) else { continue };
-            count += 1;
-            if count > p::x_qs_moves()
-                && !in_check
-                && best > -MATE_BOUND
-                && !(before.is_some() && before.to() == mv.to())
-                && !mv.is_promotion()
-                && !pos.gives_check(mv)
-            {
-                continue;
-            }
             if best > -MATE_BOUND {
                 if in_check {
                     // One way out of check has been found. Look at other
