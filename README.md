@@ -127,4 +127,5 @@ Your settings and your last game stay on the computer. The guide says
 
 - [User guide](docs/GUIDE.md): everything the program can do, step by step
 - [The engine](docs/ENGINE.md): how it works and how strong it is
+- [Licence](LICENSE): you may use Ferrum and make your own program from it (MIT)
 - [Credits](crates/app/assets/NOTICE.txt): what other people have made, and their licences
