@@ -1,8 +1,12 @@
-//! Getting samples to the loudspeaker.
+//! Getting samples to the loudspeaker, one sound at a time. A reply or a verdict can follow a
+//! move so quickly that they would run into each other otherwise.
 //!
 //! Neither implementation adds a requirement: Windows has always been able to
 //! play a sound from memory, and on Linux the ALSA library, which every desktop
 //! has, is only looked for when the application is already running.
+
+use super::Request;
+use std::sync::mpsc::Receiver;
 
 pub use platform::run;
 
@@ -11,21 +15,33 @@ pub use platform::run;
 #[cfg(any(target_os = "linux", windows, test))]
 const SILENCE: usize = crate::sound::synth::RATE as usize / 25;
 
+/// Turns samples into the numbers that sound systems understand.
+#[cfg(any(target_os = "linux", windows, test))]
+fn numbers(samples: &[f32], gain: f32) -> impl Iterator<Item = i16> {
+    samples
+        .iter()
+        .map(move |sample| ((sample * gain).clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
+}
+
+/// What to play next. If several sounds have been waiting, only the latest will be heard.
+#[cfg(any(target_os = "linux", windows, test))]
+fn latest(first: Request, others: &Receiver<Request>) -> Request {
+    others.try_iter().last().unwrap_or(first)
+}
+
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::SILENCE;
+    use super::{Receiver, Request, SILENCE, latest, numbers};
+    use crate::sound::Sound;
     use crate::sound::synth::RATE;
-    use crate::sound::{Request, Sound};
     use libloading::{Library, Symbol};
     use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
     use std::ptr::null_mut;
-    use std::sync::mpsc::{Receiver, RecvTimeoutError};
+    use std::sync::mpsc::RecvTimeoutError;
     use std::time::{Duration, Instant};
 
-    /// Samples that are calculated at once, a hundredth of a second.
-    const PORTION: usize = RATE as usize / 100;
     const CHANNELS: usize = 2;
-    /// How far ahead of the ear the calculation is, in microseconds.
+    /// How much the device takes in advance, in microseconds.
     const LATENCY: c_uint = 40_000;
     /// The device is released when there was nothing to play for so long.
     const PATIENCE: Duration = Duration::from_secs(3);
@@ -139,26 +155,6 @@ mod platform {
         }
     }
 
-    /// A sound that is being played.
-    struct Voice<'a> {
-        rest: &'a [f32],
-        gain: f32,
-    }
-
-    /// Adds up what is being played now.
-    fn mix(voices: &mut Vec<Voice>, portion: &mut [i16]) {
-        for (i, frame) in portion.as_chunks_mut::<CHANNELS>().0.iter_mut().enumerate() {
-            let sum: f32 =
-                voices.iter().map(|v| v.rest.get(i).copied().unwrap_or(0.0) * v.gain).sum();
-            frame.fill((sum.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16);
-        }
-        let frames = portion.len() / CHANNELS;
-        for voice in voices.iter_mut() {
-            voice.rest = voice.rest.get(frames..).unwrap_or(&[]);
-        }
-        voices.retain(|voice| !voice.rest.is_empty());
-    }
-
     /// Plays whatever is asked for until the other side hangs up.
     pub fn run(requests: &Receiver<Request>, recordings: &[Vec<f32>; Sound::ALL.len()]) {
         let Some(alsa) = Alsa::load() else { return };
@@ -167,37 +163,26 @@ mod platform {
         let Ok(name) = std::ffi::CString::new(name) else { return };
         let mut device: Option<Device> = None;
         let mut no_device_until = Instant::now();
-        let mut voices: Vec<Voice> = Vec::new();
-        let mut portion = vec![0i16; PORTION * CHANNELS];
         loop {
-            let voice = |(sound, gain): Request| Voice { rest: &recordings[sound.index()], gain };
-            if voices.is_empty() {
-                let patience = if device.is_some() { PATIENCE } else { Duration::MAX };
-                match requests.recv_timeout(patience) {
-                    Ok(request) => voices.push(voice(request)),
-                    Err(RecvTimeoutError::Timeout) => {
-                        device = None;
-                        continue;
-                    }
-                    Err(RecvTimeoutError::Disconnected) => return,
+            let patience = if device.is_some() { PATIENCE } else { Duration::MAX };
+            let (sound, gain) = match requests.recv_timeout(patience) {
+                Ok(request) => latest(request, requests),
+                Err(RecvTimeoutError::Timeout) => {
+                    device = None;
+                    continue;
                 }
-            }
-            voices.extend(requests.try_iter().map(voice));
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
             if device.is_none() && Instant::now() >= no_device_until {
                 device = Device::open(&alsa, &name);
                 match &device {
-                    Some(open) => {
-                        open.write(&[0; SILENCE * CHANNELS]);
-                    }
+                    Some(open) => _ = open.write(&[0; SILENCE * CHANNELS]),
                     None => no_device_until = Instant::now() + RETRY,
                 }
             }
-            let Some(open) = &device else {
-                voices.clear();
-                continue;
-            };
-            mix(&mut voices, &mut portion);
-            if !open.write(&portion) || (voices.is_empty() && !open.finish()) {
+            let samples = numbers(&recordings[sound.index()], gain);
+            let samples: Vec<i16> = samples.flat_map(|sample| [sample; CHANNELS]).collect();
+            if device.as_ref().is_some_and(|open| !open.write(&samples) || !open.finish()) {
                 device = None;
             }
         }
@@ -209,31 +194,14 @@ mod platform {
         use std::sync::mpsc::channel;
 
         #[test]
-        fn sounds_can_overlap() {
-            let (long, short) = (vec![0.25; PORTION + 10], vec![0.5; 100]);
-            let mut voices =
-                vec![Voice { rest: &long, gain: 1.0 }, Voice { rest: &short, gain: 0.5 }];
-            let mut portion = vec![0; PORTION * CHANNELS];
-            mix(&mut voices, &mut portion);
-            let sample = |value: f32| (value * f32::from(i16::MAX)) as i16;
-            assert_eq!(portion[..4], [sample(0.5); 4]);
-            assert_eq!(portion[99 * CHANNELS], sample(0.5));
-            assert_eq!(portion[100 * CHANNELS], sample(0.25));
-            assert_eq!(voices.len(), 1);
-            mix(&mut voices, &mut portion);
-            assert_eq!((portion[9 * CHANNELS], portion[10 * CHANNELS]), (sample(0.25), 0));
-            assert!(voices.is_empty());
-        }
-
-        #[test]
         fn without_a_device_nothing_happens() {
             let Some(alsa) = Alsa::load() else { return };
             assert!(Device::open(&alsa, c"no such device").is_none());
             // This one swallows everything.
             if let Some(device) = Device::open(&alsa, c"null") {
-                assert!(device.write(&[0; 2 * PORTION]));
+                assert!(device.write(&[0; 1000]));
                 assert!(device.finish());
-                assert!(device.write(&[0; 2 * PORTION]));
+                assert!(device.write(&[0; 1000]));
             }
             // Hanging up ends the thread.
             let (sender, receiver) = channel();
@@ -245,13 +213,11 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::wav;
-    use crate::sound::{Request, Sound};
+    use super::{Receiver, Request, latest, wav};
+    use crate::sound::Sound;
     use std::ffi::c_void;
     use std::ptr::null_mut;
-    use std::sync::mpsc::Receiver;
 
-    const SND_ASYNC: u32 = 0x1;
     const SND_NODEFAULT: u32 = 0x2;
     const SND_MEMORY: u32 = 0x4;
 
@@ -260,40 +226,22 @@ mod platform {
         fn PlaySoundW(sound: *const c_void, module: *mut c_void, flags: u32) -> i32;
     }
 
-    fn silence() {
-        // SAFETY: no sound at all is allowed and stops the current one.
-        unsafe { PlaySoundW(null_mut(), null_mut(), 0) };
-    }
-
-    /// Plays whatever is asked for until the other side hangs up. A new sound
-    /// ends the one before.
+    /// Plays whatever is asked for until the other side hangs up.
     pub fn run(requests: &Receiver<Request>, recordings: &[Vec<f32>; Sound::ALL.len()]) {
-        // Windows reads from here while it plays.
-        let mut playing = Vec::new();
         while let Ok(first) = requests.recv() {
-            // If several are waiting, only the latest will be heard.
-            let (sound, gain) = requests.try_iter().last().unwrap_or(first);
-            silence();
-            playing = wav(&recordings[sound.index()], gain);
-            // SAFETY: a complete file in memory, which stays there until the
-            // sound has been stopped.
-            unsafe {
-                PlaySoundW(
-                    playing.as_ptr().cast(),
-                    null_mut(),
-                    SND_ASYNC | SND_NODEFAULT | SND_MEMORY,
-                )
-            };
+            let (sound, gain) = latest(first, requests);
+            let file = wav(&recordings[sound.index()], gain);
+            // SAFETY: a complete file in memory. Windows reads it until the sound is over, and
+            // only then the function returns.
+            unsafe { PlaySoundW(file.as_ptr().cast(), null_mut(), SND_NODEFAULT | SND_MEMORY) };
         }
-        silence();
-        drop(playing);
     }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 mod platform {
-    use crate::sound::{Request, Sound};
-    use std::sync::mpsc::Receiver;
+    use super::{Receiver, Request};
+    use crate::sound::Sound;
 
     pub fn run(requests: &Receiver<Request>, _recordings: &[Vec<f32>; Sound::ALL.len()]) {
         while requests.recv().is_ok() {}
@@ -320,16 +268,24 @@ pub fn wav(samples: &[f32], gain: f32) -> Vec<u8> {
     file.extend(b"data");
     file.extend(size.to_le_bytes());
     file.resize(file.len() + SILENCE * 2, 0);
-    for sample in samples {
-        let value = (sample * gain).clamp(-1.0, 1.0) * f32::from(i16::MAX);
-        file.extend((value as i16).to_le_bytes());
-    }
+    file.extend(numbers(samples, gain).flat_map(i16::to_le_bytes));
     file
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sound::Sound;
+
+    #[test]
+    fn what_has_been_overtaken_is_left_out() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        assert_eq!(latest((Sound::Check, 1.0), &receiver), (Sound::Check, 1.0));
+        for sound in [Sound::Move, Sound::Brilliant] {
+            sender.send((sound, 0.5)).unwrap();
+        }
+        assert_eq!(latest((Sound::Move, 0.5), &receiver), (Sound::Brilliant, 0.5));
+    }
 
     #[test]
     fn a_wav_file_has_the_right_shape() {
