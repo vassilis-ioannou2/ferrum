@@ -22,8 +22,19 @@ pub fn read(path: &Path) -> Result<String, String> {
     fs::read(path).map(decode).map_err(|error| format!("Could not open {name}: {error}"))
 }
 
-/// Old PGN collections are often Latin-1 rather than UTF-8.
+/// Old PGN collections are often Latin-1 rather than UTF-8, and Notepad on Windows can
+/// write UTF-16, which begins with a mark that says so.
 fn decode(bytes: Vec<u8>) -> String {
+    let units = |from_bytes: fn([u8; 2]) -> u16| -> String {
+        let units: Vec<u16> =
+            bytes[2..].as_chunks::<2>().0.iter().map(|unit| from_bytes(*unit)).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes.as_slice() {
+        [0xFF, 0xFE, ..] => return units(u16::from_le_bytes),
+        [0xFE, 0xFF, ..] => return units(u16::from_be_bytes),
+        _ => {}
+    }
     String::from_utf8(bytes)
         .unwrap_or_else(|error| error.into_bytes().into_iter().map(char::from).collect())
 }
@@ -36,6 +47,16 @@ mod tests {
     fn latin1_files_are_readable() {
         assert_eq!(decode(b"Andr\xE9".to_vec()), "André");
         assert_eq!(decode("André".into()), "André");
+    }
+
+    #[test]
+    fn utf16_files_are_readable() {
+        let units: Vec<u16> = "\u{feff}André".encode_utf16().collect();
+        let little = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        let big = units.iter().flat_map(|unit| unit.to_be_bytes()).collect();
+        assert_eq!(decode(little), "André");
+        assert_eq!(decode(big), "André");
+        assert_eq!(decode(vec![0xFF, 0xFE]), "");
     }
 
     #[test]

@@ -235,7 +235,8 @@ impl FerrumApp {
     /// Loads a FEN or PGN, whichever the text turns out to be. Returns `false`
     /// if nothing has changed. The user has been told why.
     pub fn load_text(&mut self, ctx: &egui::Context, text: &str) -> bool {
-        let text = text.trim();
+        // Notepad puts an invisible mark in front of the text.
+        let text = text.trim_start_matches('\u{feff}').trim();
         if text.is_empty() {
             self.notify(ctx, "There is no text to load.", NoticeKind::Error);
             return false;
@@ -266,6 +267,8 @@ impl FerrumApp {
                 return false;
             }
         }
+        self.board.reset_interaction();
+        self.follow_move = true;
         true
     }
 
@@ -626,11 +629,10 @@ impl FerrumApp {
     /// Takes back the last move or another change. The engine's reply goes together
     /// with the move before it. Otherwise it would just play it again.
     fn undo(&mut self) {
-        let length = |session: &Session| session.game().reachable().len();
-        let before = length(&self.session);
+        let was_move = self.session.undoes_move();
         if self.session.undo() {
             self.hear(Sound::Move);
-            if self.is_reply(length(&self.session) < before) {
+            if was_move && self.session.undoes_move() && self.is_reply() {
                 self.session.undo();
             }
         }
@@ -639,11 +641,10 @@ impl FerrumApp {
     }
 
     fn redo(&mut self) {
-        let length = |session: &Session| session.game().reachable().len();
-        let before = length(&self.session);
+        let was_move = self.session.redoes_move();
         if self.session.redo() {
             self.hear(Sound::Move);
-            if self.is_reply(length(&self.session) > before) {
+            if was_move && self.session.redoes_move() && self.is_reply() {
                 self.session.redo();
             }
         }
@@ -653,8 +654,8 @@ impl FerrumApp {
 
     /// When a move was taken back or brought back: does the engine's reply belong to
     /// it?
-    fn is_reply(&self, was_move: bool) -> bool {
-        was_move && self.settings.engine_side != EngineSide::Both && self.engine_to_move()
+    fn is_reply(&self) -> bool {
+        self.settings.engine_side != EngineSide::Both && self.engine_to_move()
     }
 
     fn handle_board(&mut self, ctx: &egui::Context, action: Action) {

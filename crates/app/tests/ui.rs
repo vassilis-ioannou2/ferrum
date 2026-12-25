@@ -369,6 +369,37 @@ fn undo_takes_back_the_reply_as_well() {
 }
 
 #[test]
+fn undo_does_not_go_back_to_the_game_before() {
+    let settings = Settings { auto_analysis: false, engine_side: EngineSide::White, ..modest() };
+    let mut ui = launch_with(Settings { move_seconds: 0.1, ..settings });
+    drag(&mut ui, "e2", "e4");
+    drag(&mut ui, "e7", "e5");
+    press(&mut ui, "Reset");
+    let start = fen(&ui);
+    ui.state_mut().settings.auto_respond = true;
+    wait(&mut ui, "the engine has moved", |app| app.session.game().reachable().len() == 2);
+    // There is no move of the user's to take back together with this one.
+    press(&mut ui, "Undo");
+    assert_eq!(ui.state().session.game().node(ferrum_core::Game::ROOT).setup.to_fen(), start);
+    assert!(ui.state().session.game().reachable().len() <= 2, "{}", fen(&ui));
+
+    // A game that was pasted is not a move either.
+    ui.state_mut().settings.auto_respond = false;
+    ui.run_steps(2);
+    press(&mut ui, "Reset");
+    drag(&mut ui, "d2", "d4");
+    drag(&mut ui, "d7", "d5");
+    let before = fen(&ui);
+    let ctx = ui.ctx.clone();
+    ui.state_mut().load_text(&ctx, "1. e4 e5 2. Nf3 Nc6 3. Bb5 *");
+    ui.run_steps(2);
+    ui.state_mut().settings.auto_respond = true;
+    ui.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    ui.step();
+    assert_eq!(fen(&ui), before);
+}
+
+#[test]
 fn the_current_move_stays_in_view() {
     let mut ui = launch();
     let moves: Vec<String> =
@@ -472,6 +503,24 @@ fn pasting_and_bad_input() {
     assert_eq!(piece(&ui, "c4"), Some(Piece::WhitePawn), "the readable part is loaded");
     assert!(ui.state().notice().unwrap().contains("Kf9"));
     screenshot(&mut ui, "partial-pgn");
+}
+
+#[test]
+fn a_pasted_position_closes_the_promotion_menu() {
+    let mut ui = launch();
+    let ctx = ui.ctx.clone();
+    ui.state_mut().load_text(&ctx, "8/P6k/8/8/8/8/8/K7 w - - 0 1");
+    ui.run_steps(2);
+    drag(&mut ui, "a7", "a8");
+    // With the mark that Notepad writes.
+    let fen_text = "7k/8/8/8/8/8/4Q3/4K3 w - - 0 1";
+    assert!(ui.state_mut().load_text(&ctx, &format!("\u{feff}{fen_text}\r\n")));
+    ui.run_steps(2);
+    assert_eq!(fen(&ui), fen_text);
+    // With the menu still open, the first click would only close it.
+    click(&mut ui, "e2");
+    click(&mut ui, "e4");
+    assert_eq!(piece(&ui, "e4"), Some(Piece::WhiteQueen));
 }
 
 #[test]

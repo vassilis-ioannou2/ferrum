@@ -47,6 +47,17 @@ pub fn has_verdict(node: &Node) -> bool {
     node.nags.iter().any(|nag| (1..=6).contains(nag))
 }
 
+/// Is `after` the same game as `before` with one more move at the end, and perhaps a pass
+/// in front of it?
+fn is_one_move(before: &Game, after: &Game) -> bool {
+    let line = |game: &Game| game.path(game.line_end(Game::ROOT));
+    let (old, new) = (line(before), line(after));
+    let more = new.len().saturating_sub(old.len());
+    let same = |(a, b): (&NodeId, &NodeId)| before.node(*a).setup == after.node(*b).setup;
+    let last = new.last().is_some_and(|id| after.node(*id).played().is_some());
+    matches!(more, 1 | 2) && last && old.iter().zip(&new).all(same)
+}
+
 impl Session {
     // ----- state -----------------------------------------------------------
 
@@ -297,6 +308,19 @@ impl Session {
         let mut game = self.game.clone();
         let current = game.remove_with_pass(game.line_end(Game::ROOT))?;
         Some(Snapshot { game, current })
+    }
+
+    /// Would [`Session::undo`] take back a move, and not something else?
+    pub fn undoes_move(&self) -> bool {
+        match self.undo.last() {
+            Some(before) => is_one_move(&before.game, &self.game),
+            None => !self.game.is_blank(),
+        }
+    }
+
+    /// Would [`Session::redo`] bring back a move, and not something else?
+    pub fn redoes_move(&self) -> bool {
+        self.redo.last().is_some_and(|after| is_one_move(&self.game, &after.game))
     }
 
     pub fn redo(&mut self) -> bool {
