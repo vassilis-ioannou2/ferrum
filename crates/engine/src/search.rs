@@ -494,6 +494,19 @@ impl<'a> Searcher<'a> {
         false
     }
 
+    /// The value of a position that is mate after a known number of half-moves.
+    fn solved<N: NodeKind>(&mut self, pos: &Position, ply: usize, plies: usize) -> i32 {
+        if pos.halfmove_clock() as usize + plies > 100 {
+            // The fifty-move rule comes first.
+            return self.draw_score();
+        }
+        if N::PV {
+            self.frame(ply).pv = endgame::mating_line(pos);
+        }
+        let end = (ply + plies).min(MAX_PLY);
+        if plies % 2 == 1 { mate_in(end) } else { mated_in(end) }
+    }
+
     /// Whether the side to move has a draw by repetition within reach.
     #[inline(always)]
     fn can_repeat(&self, pos: &Position, ply: usize) -> bool {
@@ -580,6 +593,9 @@ impl<'a> Searcher<'a> {
         if !N::ROOT {
             if self.is_draw(pos, ply) {
                 return self.draw_score();
+            }
+            if let Some(plies) = endgame::plies_to_mate(pos) {
+                return self.solved::<N>(pos, ply, plies.into());
             }
             if ply >= MAX_PLY {
                 return if in_check { DRAW } else { self.evaluate(pos) };
@@ -1236,6 +1252,9 @@ impl<'a> Searcher<'a> {
         self.seldepth = self.seldepth.max(ply);
         if self.is_draw(pos, ply) {
             return self.draw_score();
+        }
+        if let Some(plies) = endgame::plies_to_mate(pos) {
+            return self.solved::<N>(pos, ply, plies.into());
         }
         let in_check = pos.in_check();
         if ply >= MAX_PLY {

@@ -73,7 +73,7 @@ fn finds_the_shortest_mate() {
     ] {
         let pos = pos(fen);
         assert!(can_mate(&pos, n) && !can_mate(&pos, n - 1), "{fen}: the test itself is wrong");
-        let result = search(&pos, &[], &depth(12));
+        let result = search(&pos, &[], &nodes(200_000));
         assert_eq!(result.lines[0].score, Score::Mate(n as i32), "{fen}");
         // The line has to lead to mate, too.
         let mut end = pos;
@@ -395,6 +395,19 @@ fn copes_with_impossible_boards() {
         let best = result.best.unwrap_or(Move::NONE);
         assert!(board.is_legal(best), "{fen}: {best}");
     }
+}
+
+/// This ending is solved, so no search is needed to see how it ends.
+#[test]
+fn announces_the_mate_with_bishop_and_knight() {
+    let result = search(&pos("7k/8/8/8/8/8/8/K1B1N3 w - - 0 1"), &[], &nodes(2_000));
+    assert_eq!(result.lines[0].score, Score::Mate(27));
+    assert_eq!(result.lines[0].pv.len(), 2 * 27 - 1);
+    // Not in time for the fifty-move rule.
+    let result = search(&pos("7k/8/8/8/8/8/8/K1B1N3 w - - 48 90"), &[], &nodes(2_000));
+    assert_eq!(result.lines[0].score, Score::Cp(0));
+    let result = search(&pos("7k/8/8/8/8/8/8/K1B1N3 w - - 47 90"), &[], &nodes(2_000));
+    assert_eq!(result.lines[0].score, Score::Mate(27));
 }
 
 /// An overwhelming advantage has to be converted, not only enjoyed.

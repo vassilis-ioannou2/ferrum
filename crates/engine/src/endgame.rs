@@ -3,13 +3,16 @@
 //! The network is good at judging who is better, but mating a lone king takes
 //! a plan over many moves, which it has seen too rarely to learn. What has to
 //! happen is well known, however: drive the king to the edge, in the case of
-//! bishop and knight to the right corner, and bring the own king closer.
+//! bishop and knights to the right corner, and bring the own king closer. With
+//! only a bishop and a knight that is still not enough, so this ending is [solved
+//! exactly](crate::kbnk).
 //!
-//! It also does not know that some endings with an extra piece cannot be won at all.
+//! The network also does not know that some endings with an extra piece cannot be won at
+//! all.
 
-use crate::kpk;
 use crate::movepick::SEE_VALUES;
-use ferrum_core::{Bitboard, Color, PieceType, Position, Square};
+use crate::{kbnk, kpk};
+use ferrum_core::{Bitboard, Color, Move, PieceType, Position, Square};
 
 /// Clearly more than any advantage that still has to be turned into a win.
 const WON: i32 = 1_500;
@@ -68,6 +71,9 @@ fn without_pawns(pos: &Position, strong: Color) -> i32 {
     let heavy = pieces(PieceType::Rook) | pieces(PieceType::Queen);
     let on_light = bishops.into_iter().filter(|sq| sq.is_light()).count() as u32;
     let both_colours = on_light > 0 && on_light < bishops.count();
+    if pos.occupied().count() == 4 && bishops.any() && knights.any() {
+        return plies_to_mate(pos).map_or(0, |plies| WON + 10 * (100 - i32::from(plies)));
+    }
 
     let minors_win = both_colours || bishops.any() && knights.any() || knights.count() >= 3;
     if heavy.is_empty() && !minors_win {
@@ -89,6 +95,39 @@ fn without_pawns(pos: &Position, strong: Color) -> i32 {
     WON + material / 2 + 40 * place + 15 * closeness
 }
 
+/// The number of half-moves until mate if both sides play their best, for endings that are
+/// solved. If it is odd, the side to move gives mate, otherwise it gets mated.
+#[inline(always)]
+pub fn plies_to_mate(pos: &Position) -> Option<u8> {
+    if pos.occupied().count() == 4 { with_bishop_and_knight(pos) } else { None }
+}
+
+#[cold]
+#[inline(never)]
+fn with_bishop_and_knight(pos: &Position) -> Option<u8> {
+    let bishop = pos.kind(PieceType::Bishop).single()?;
+    let knight = pos.kind(PieceType::Knight).single()?;
+    let strong = pos.piece_at(bishop)?.color();
+    if !pos.color(strong).has(knight) {
+        return None;
+    }
+    let (king, other) = (pos.king(strong), pos.king(!strong));
+    kbnk::plies_to_mate(pos.turn() == strong, king, bishop, knight, other)
+}
+
+/// All moves until mate in such an ending.
+pub fn mating_line(pos: &Position) -> Vec<Move> {
+    let mut pos = *pos;
+    let mut line = Vec::new();
+    while let Some(plies @ 1..) = plies_to_mate(&pos) {
+        let is_best = |mv: &&Move| plies_to_mate(&pos.after(**mv)) == Some(plies - 1);
+        let mv = *pos.legal_moves().iter().find(is_best).expect("one of them is the best");
+        pos.play(mv);
+        line.push(mv);
+    }
+    line
+}
+
 /// 0 in the centre, 6 in the corners.
 fn centre_distance(sq: Square) -> i32 {
     let from_centre = |x: u8| i32::from(if x < 4 { 3 - x } else { x - 4 });
@@ -96,7 +135,7 @@ fn centre_distance(sq: Square) -> i32 {
 }
 
 /// 7 in the two corners of one colour, falling to 0 on the diagonal between the
-/// other two. Bishop and knight can only mate in a corner that the bishop
+/// other two. A bishop and knights mate most easily in a corner that the bishop
 /// controls.
 fn corner_distance(sq: Square, light: bool) -> i32 {
     // a1 and h8 are dark.
@@ -166,5 +205,19 @@ mod tests {
         assert_eq!(corner_distance(Square::A1, false), 7);
         assert_eq!(corner_distance(Square::A8, true), 7);
         assert_eq!(corner_distance(Square::H1, false), 0);
+    }
+
+    #[test]
+    fn knows_the_way_to_mate() {
+        // The king has to be driven from the wrong corner to the right one.
+        let mut pos = Position::from_fen("7k/8/8/8/8/8/8/K1B1N3 w - - 0 1").unwrap();
+        let line = mating_line(&pos);
+        assert_eq!(plies_to_mate(&pos).map(usize::from), Some(line.len()));
+        assert!(line.len() > 40, "{}", line.len());
+        line.iter().for_each(|mv| pos.play(*mv));
+        assert!(pos.in_check() && pos.legal_moves().is_empty());
+        for nothing in ["7k/8/8/8/8/8/8/K1B1B3 w - - 0 1", "7k/8/8/8/8/8/8/K1B1n3 w - - 0 1"] {
+            assert_eq!(plies_to_mate(&Position::from_fen(nothing).unwrap()), None);
+        }
     }
 }

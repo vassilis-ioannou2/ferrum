@@ -9,6 +9,7 @@ mod cycle;
 mod endgame;
 mod engine;
 mod history;
+mod kbnk;
 mod kpk;
 mod movepick;
 pub mod nnue;
