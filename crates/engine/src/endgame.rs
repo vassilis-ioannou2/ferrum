@@ -13,11 +13,25 @@
 use crate::movepick::SEE_VALUES;
 use crate::{kbnk, kpk};
 use ferrum_core::{Bitboard, Color, Move, PieceType, Position, Square};
+use std::sync::Once;
 
 /// Clearly more than any advantage that still has to be turned into a win.
 const WON: i32 = 1_500;
 /// The pawn will become a queen. That is worth less than having one.
 const PAWN_WINS: i32 = 800;
+
+/// Works out the solved endings in the background. With little time left, a search that
+/// meets one of them first and has to do it could lose the game.
+pub fn prepare() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // If there cannot be another thread, the first search that needs them does it.
+        let _ = std::thread::Builder::new().name("endings".into()).spawn(|| {
+            kpk::solution();
+            kbnk::solution();
+        });
+    });
+}
 
 #[inline(always)]
 fn is_bare(pos: &Position, color: Color) -> bool {

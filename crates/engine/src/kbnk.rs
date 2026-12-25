@@ -4,8 +4,7 @@
 //! way there the king has to be let out of a corner again, which looks like a step back to
 //! a search. But just as with a [single pawn](crate::kpk) there are so few positions that
 //! all of them can be worked out: first the mates, and from there backwards one move at a
-//! time. That takes less than a tenth of a second when such a position comes up for the
-//! first time.
+//! time. That takes less than a tenth of a second.
 
 use ferrum_core::{Bitboard, Square, attacks};
 use std::sync::OnceLock;
@@ -31,13 +30,18 @@ pub fn plies_to_mate(
     knight: Square,
     other: Square,
 ) -> Option<u8> {
-    static SOLUTION: OnceLock<Vec<u8>> = OnceLock::new();
     let lower = |sq: Square| if bishop.rank() > 3 { sq.flip_rank() } else { sq };
     let light = lower(bishop).is_light();
     let place = |sq: Square| if light { lower(sq).flip_file() } else { lower(sq) };
     let pieces = Pieces { king: place(king), bishop: place(bishop), knight: place(knight) };
-    let plies = SOLUTION.get_or_init(solve)[entry(strong_to_move, pieces.index(), place(other))];
+    let plies = solution()[entry(strong_to_move, pieces.index(), place(other))];
     (plies != NEVER).then_some(plies)
+}
+
+/// The answers for all positions. Whoever asks first has to wait until they are worked out.
+pub fn solution() -> &'static [u8] {
+    static SOLUTION: OnceLock<Vec<u8>> = OnceLock::new();
+    SOLUTION.get_or_init(solve)
 }
 
 fn entry(strong_to_move: bool, pieces: usize, other: Square) -> usize {

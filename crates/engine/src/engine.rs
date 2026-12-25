@@ -189,6 +189,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(threads: usize, hash_mb: usize) -> Engine {
+        endgame::prepare();
         let table = Table::new(hash_mb);
         let opponent = Opponent::default();
         let mut engine = Engine { table, threads: Vec::new(), considerate: false, opponent };

@@ -3,7 +3,7 @@
 //! Whether this ending is won often depends on a single tempo, which no evaluation can
 //! see. But there are so few positions that all of them can be worked out: first those
 //! where the result shows at once, and from there backwards to all others. That takes a
-//! few milliseconds when such a position comes up for the first time.
+//! few milliseconds.
 
 use ferrum_core::{Bitboard, Color, Square, attacks};
 use std::sync::OnceLock;
@@ -31,7 +31,6 @@ struct Ending {
 
 /// Does the side with the pawn win?
 pub fn is_won(strong: Color, turn: Color, king: Square, pawn: Square, other: Square) -> bool {
-    static SOLUTION: OnceLock<Vec<u64>> = OnceLock::new();
     let mirrored = pawn.file() > 3;
     let place = |sq: Square| {
         let sq = sq.relative_to(strong);
@@ -39,7 +38,13 @@ pub fn is_won(strong: Color, turn: Color, king: Square, pawn: Square, other: Squ
     };
     let (king, pawn, other) = (place(king), place(pawn), place(other));
     let at = Ending { white_to_move: turn == strong, king, pawn, other }.index();
-    SOLUTION.get_or_init(solve)[at / 64] >> (at % 64) & 1 != 0
+    solution()[at / 64] >> (at % 64) & 1 != 0
+}
+
+/// The answers for all positions. Whoever asks first has to wait until they are worked out.
+pub fn solution() -> &'static [u64] {
+    static SOLUTION: OnceLock<Vec<u64>> = OnceLock::new();
+    SOLUTION.get_or_init(solve)
 }
 
 impl Ending {
