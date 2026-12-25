@@ -15,6 +15,9 @@ target=${CARGO_TARGET_DIR:-target}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Panic messages name source files. Nobody needs to know whose computer they were on.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$PWD=ferrum --remap-path-prefix=$HOME="
+
 cargo build --locked --profile dist -p ferrum -p ferrum-engine
 
 name=ferrum-$version-linux-$arch

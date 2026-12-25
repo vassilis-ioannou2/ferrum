@@ -42,6 +42,8 @@ case ${1-} in
 "")
     for file in $files; do
         mkdir -p "$prefix/$(dirname "$file")"
+        # A program that is running cannot be overwritten, only replaced.
+        rm -f "$prefix/$file"
         cp "$here/$file" "$prefix/$file"
     done
     chmod 755 "$prefix/bin/ferrum" "$prefix/bin/ferrum-uci"

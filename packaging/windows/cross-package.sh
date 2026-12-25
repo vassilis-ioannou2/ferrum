@@ -14,6 +14,9 @@ out=$PWD/dist
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Panic messages name source files. Nobody needs to know whose computer they were on.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$PWD=ferrum --remap-path-prefix=$HOME="
+
 cargo build --locked --profile dist --target $triple -p ferrum -p ferrum-engine
 
 mkdir -p "$out" "$work/$name"
