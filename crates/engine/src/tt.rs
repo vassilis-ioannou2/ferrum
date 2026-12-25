@@ -157,7 +157,7 @@ impl Table {
                 // SAFETY: the layout has room for the clusters behind the
                 // first aligned address. All-zero bytes are valid for atomics.
                 let start = unsafe { memory.add(memory.align_offset(HUGE_PAGE)) };
-                advise_huge_pages(start, count * size_of::<Cluster>());
+                use_huge_pages(start, count * size_of::<Cluster>());
                 let clusters = start.cast();
                 return Table { memory, clusters, count, generation: AtomicU8::new(0) };
             }
@@ -170,8 +170,7 @@ impl Table {
 
     /// Asks for a little more than needed to find a well aligned start in it.
     /// Requesting the alignment itself would make the allocator write zeros to
-    /// all of the memory right away. As it is, the system provides zeroed pages
-    /// when they are first used, so that even huge tables are ready at once.
+    /// all of the memory, which the system has already done.
     fn layout(count: usize) -> Layout {
         Layout::from_size_align(count * size_of::<Cluster>() + HUGE_PAGE, 16)
             .expect("the hash size is bounded")
@@ -283,14 +282,19 @@ impl Drop for Table {
 
 /// Asks Linux to back the table with huge pages, which saves most TLB misses.
 #[cfg(target_os = "linux")]
-fn advise_huge_pages(address: *mut u8, length: usize) {
+fn use_huge_pages(address: *mut u8, length: usize) {
     // SAFETY: the range is part of our own allocation and starts at a page.
     // The advice never changes its contents, and failure is harmless.
     unsafe { libc::madvise(address.cast(), length, libc::MADV_HUGEPAGE) };
+    // Linux only does it for pages that are written before they are read.
+    for offset in (0..length).step_by(HUGE_PAGE) {
+        // SAFETY: the range is our own, and it is full of zeros anyway.
+        unsafe { address.add(offset).write_volatile(0) };
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn advise_huge_pages(_address: *mut u8, _length: usize) {}
+fn use_huge_pages(_address: *mut u8, _length: usize) {}
 
 #[cfg(test)]
 mod tests {
