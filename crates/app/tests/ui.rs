@@ -498,6 +498,10 @@ fn pasting_and_bad_input() {
     ui.run_steps(2);
     assert!(ui.state().notice().unwrap().contains("8 ranks"));
     assert_eq!(fen(&ui), before, "a bad FEN changes nothing");
+    ui.event(Event::Paste("https://example.org/game/abc123".into()));
+    ui.run_steps(2);
+    assert!(ui.state().notice().unwrap().contains("a link"));
+    assert_eq!(fen(&ui), before);
     ui.event(Event::Paste("[White \"A\"]\n[Black \"B\"]\n\n1. d4 d5 2. c4 Kf9 *".into()));
     ui.run_steps(2);
     assert_eq!(piece(&ui, "c4"), Some(Piece::WhitePawn), "the readable part is loaded");

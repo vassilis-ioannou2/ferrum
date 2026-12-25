@@ -85,7 +85,7 @@ If the window stays black or there is no sound, look
 
 ## Build it yourself
 
-This takes a few minutes and works on Windows and Linux.
+This works on Windows and Linux. The first time it takes about ten minutes.
 
 1. Install Rust from [rustup.rs](https://rustup.rs).
    - Windows: it offers to install the Visual Studio Build Tools as well. Accept that.

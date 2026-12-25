@@ -255,6 +255,11 @@ impl FerrumApp {
             self.notify(ctx, "There is no text to load.", NoticeKind::Error);
             return false;
         }
+        if text.contains("://") && !text.contains(char::is_whitespace) {
+            let hint = "This is a link. Copy the FEN or the PGN from that page instead.";
+            self.notify(ctx, hint, NoticeKind::Error);
+            return false;
+        }
         let placement = text.split_whitespace().next().unwrap_or_default();
         if text.lines().count() == 1 && placement.contains('/') && !text.starts_with('[') {
             return self.load_fen(ctx, text);
