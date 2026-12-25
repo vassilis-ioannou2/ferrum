@@ -21,57 +21,101 @@ does not need one.
 - **Brilliant moves**: if you like, the engine goes for sound sacrifices without
   risking the game for them
 - **Complete game history** with undo and redo
-- **FEN and PGN** by copy and paste or drag and drop
+- **FEN and PGN** by copy and paste
 - **Sounds** for moves, captures, check and the end of the game, with a volume
   control
 
 The [user guide](docs/GUIDE.md) explains the application.
 
-## Installing
+## Install
 
-The packages in `dist/` are made by the scripts [described below](#packages).
+You need a PC with a 64-bit Intel or AMD processor. The files are on the
+[**Releases page**](../../releases). If there is nothing on it yet, go to
+[Build it yourself](#build-it-yourself).
 
-**Windows 10 and 11:** run `ferrum-1.0.0-windows-x86_64-setup.exe`, or unpack the
-ZIP file anywhere and start `ferrum.exe`. The program is not signed, so Windows
-may show a warning the first time.
+### Windows 10 and 11
 
-**Debian, Ubuntu and relatives:** `sudo apt install ./ferrum_1.0.0_amd64.deb`
+1. Download the file that ends with **setup.exe** and open it.
+2. If Windows shows a blue warning, click *More info* and then *Run anyway*. The
+   warning appears because Ferrum has no paid signature.
+3. Click through the installer. Ferrum is now in the start menu.
 
-**Other Linux distributions:** unpack `ferrum-1.0.0-linux-x86_64.tar.gz` and start
-`bin/ferrum`, or run `./install.sh` to add it to the application menu.
+To use it without installing anything, download the **.zip** file instead, unpack it
+and open `ferrum.exe`.
 
-A 64-bit x86 processor is needed. A package made on Debian 13 runs on Linux systems
-with glibc 2.35 or newer; that includes Debian 12 and Ubuntu 22.04. To support older
-ones, build it there.
+### Ubuntu, Linux Mint and Debian
 
-## Building from source
+1. Download the file that ends with **.deb**.
+2. Open a terminal in the folder with the file and enter:
 
-Install Rust 1.95 or newer from [rustup.rs](https://rustup.rs) and a linker:
+   ```
+   sudo apt install ./ferrum_*.deb
+   ```
 
-- **Windows:** the installer of rustup offers to install the Visual Studio Build
-  Tools with the C++ workload. Accept that.
-- **Debian, Ubuntu:** `sudo apt install build-essential`
-- **Fedora:** `sudo dnf install gcc`
-- **Arch:** `sudo pacman -S base-devel`
+3. Start *Ferrum* from the application menu.
 
-Then, in the project folder on either system:
+### Other Linux systems
 
-```
-cargo run --release
-```
+1. Download the file that ends with **.tar.gz**.
+2. Open a terminal in the folder with the file and enter:
 
-The finished program is `target/release/ferrum` (`ferrum.exe` on Windows). It is a
-single file that contains everything it needs. For the engine as a separate
-UCI program, use `cargo build --release -p ferrum-engine`; the result is
-`target/release/ferrum-uci`.
+   ```
+   tar -xf ferrum-*.tar.gz
+   cd ferrum-*-x86_64
+   ./install.sh
+   ```
+
+3. Start *Ferrum* from the application menu.
+
+The system should be from 2022 or later, such as Ubuntu 22.04 or Debian 12.
+
+### Update and remove
+
+**Update:** delete the old download and install the new one in the same way. Your
+settings and your last game are kept.
+
+**Remove:**
+
+- Windows: *Settings*, *Apps*, *Ferrum*, *Uninstall*
+- Ubuntu, Linux Mint and Debian: `sudo apt remove ferrum`
+- Other Linux systems: `./install.sh --uninstall` in the folder that you unpacked
+
+If the window stays black or there is no sound, look
+[here](docs/GUIDE.md#if-something-does-not-work).
+
+## Build it yourself
+
+This takes a few minutes and works on Windows and Linux.
+
+1. Install Rust from [rustup.rs](https://rustup.rs).
+   - Windows: it offers to install the Visual Studio Build Tools as well. Accept that.
+   - Ubuntu, Linux Mint and Debian: also run `sudo apt install build-essential`
+   - Fedora: `sudo dnf install gcc`, Arch: `sudo pacman -S base-devel`
+2. At the top of this page, click *Code* and *Download ZIP*. Unpack the file.
+3. Open a terminal in the unpacked folder and enter:
+
+   ```
+   cargo run --release
+   ```
+
+Ferrum opens as soon as it is ready. The finished program is `target/release/ferrum`, on
+Windows `ferrum.exe`: a single file that can be copied anywhere.
+
+The engine alone, for other chess programs, is built with
+`cargo build --release -p ferrum-engine`. The result is `target/release/ferrum-uci`.
 
 ### Packages
+
+These commands make the files for the Releases page:
 
 | Command | Result in `dist/` |
 | --- | --- |
 | `packaging/linux/package.sh` | `.tar.gz` and `.deb` |
 | `powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1` | `.zip` and, if [NSIS](https://nsis.sourceforge.io) is installed, an installer |
 | `packaging/windows/cross-package.sh` | the same for Windows, but made on Linux |
+
+Linux packages that are made on Debian 13 need glibc 2.35 or newer. To support older
+systems, make them there.
 
 ## Development
 
