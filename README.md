@@ -1,6 +1,6 @@
 # Ferrum
 
-A chess board with a strong engine inside, for Windows and Linux. Put any position on it
+A chess board with a strong engine inside, for Windows, Mac and Linux. Put any position on it
 or play through a game, and Ferrum shows you the best moves while you move the pieces.
 
 ![Ferrum analysing a position](docs/images/analysis.png)
@@ -25,8 +25,13 @@ against itself, and there is no other engine inside. Ferrum works without the in
 
 ## Install
 
-You need a PC with a 64-bit Intel or AMD processor and Windows 10, Windows 11 or a Linux
-system from 2022 or later. There are two ways:
+You need one of these:
+
+- a PC with a 64-bit Intel or AMD processor and Windows 10, Windows 11 or a Linux system from
+  2022 or later
+- a Mac with macOS 11 or later. The processor can be from Apple or from Intel.
+
+There are two ways:
 
 | | |
 | --- | --- |
@@ -44,6 +49,16 @@ All downloads are on the [**Releases page**](../../releases/latest), under *Asse
 
 You do not want to install anything? Download the file that ends with **windows-x86_64.zip**,
 unpack it and open `ferrum.exe`.
+
+### Mac
+
+1. Download the file that ends with **macos.dmg** and open it.
+2. Drag *Ferrum* onto the *Applications* folder next to it.
+3. Open Ferrum in the *Applications* folder. The first time, macOS blocks it, as it does with
+   every program without a paid signature. Click *Done*, not *Move to Trash*.
+4. Open *System Settings* → *Privacy & Security*, scroll down and click *Open Anyway*. Click it
+   again when macOS asks, and enter your password. From then on, Ferrum opens like any other
+   program.
 
 ### Ubuntu, Linux Mint and Debian
 
@@ -76,6 +91,7 @@ The first time, this takes about ten minutes.
 1. Install Rust from [rustup.rs](https://rustup.rs). You also need a C compiler:
 
    - Windows: the Rust installer offers the *Visual Studio Build Tools*. Accept that.
+   - Mac: `xcode-select --install`
    - Ubuntu, Linux Mint, Debian: `sudo apt install build-essential`
    - Fedora: `sudo dnf install gcc`
    - Arch: `sudo pacman -S base-devel`
@@ -88,16 +104,18 @@ The first time, this takes about ten minutes.
    ```
 
 Ferrum opens when it is ready. The finished program is `target/release/ferrum`, on Windows
-`ferrum.exe`. It is a single file that you can copy anywhere.
+`ferrum.exe`. It is a single file that you can copy anywhere. On a Mac, you can also make the
+same file as in the downloads, with `packaging/macos/package.sh`. It appears in the folder `dist`.
 
 ## Update
 
-Delete the old download and install the new one in the same way. Your settings and your last
-game stay.
+Delete the old download and install the new one in the same way. On a Mac, click *Replace* when it
+asks. Your settings and your last game stay.
 
 ## Uninstall
 
 - **Windows**: *Settings* → *Apps* → *Ferrum* → *Uninstall*
+- **Mac**: drag *Ferrum* from the *Applications* folder to the Trash
 - **Ubuntu, Linux Mint, Debian**: `sudo apt remove ferrum`
 - **Other Linux systems**: `./install.sh --uninstall` in the folder that you unpacked
 - **Without installation, or built yourself**: delete the folder

@@ -33,7 +33,7 @@ people, who allow everyone to use it. Thank you!
   Engine             Many of its methods are known from other engines, above
                      all from Stockfish. In the source code, the file
                      docs/ENGINE.md says more ("Where the ideas come from").
-  Libraries          About 350, above all egui, https://github.com/emilk/egui,
+  Libraries          About 380, above all egui, https://github.com/emilk/egui,
                      which draws the window. Each package of Ferrum contains
                      the whole list with all licences.
   Installer          The one for Windows is made with NSIS,

@@ -1,0 +1,27 @@
+# Builds the file for Macs, which is only possible on a Mac. To start it, open the page
+# "Actions" on GitHub, then "Mac" and "Run workflow". When it is done, the file is on its page.
+name: Mac
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Test and pack
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Pack
+        run: packaging/macos/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ferrum-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -146,8 +146,8 @@ as a text called **PGN**.
 Copy the text itself, not the link to a page. Of a game with side lines, only the main line is
 loaded.
 
-You can also open a PGN file with Ferrum from the file manager. On Windows, and on Linux with X11,
-you can drop it onto the window.
+On Windows and Linux, you can also open a PGN file with Ferrum from the file manager. On Windows,
+on a Mac, and on Linux with X11, you can drop it onto the window.
 
 ## Settings
 
@@ -162,6 +162,8 @@ The button is at the top right. The most important ones:
 - **Show**: how many best moves are in the list. The fewer, the stronger the engine is.
 
 ## Keys
+
+On a Mac, press `⌘` instead of `Ctrl`.
 
 | Key | Action |
 | --- | --- |
@@ -186,12 +188,14 @@ The button is at the top right. The most important ones:
   `libasound2`. With PipeWire, `pipewire-alsa` is needed too.
 - **Windows warns about Ferrum.** It does that for every program without a paid signature. Click
   *More info* and then *Run anyway*.
+- **macOS does not open Ferrum.** The reason is the same. Click *Done*, not *Move to Trash*. Then
+  open *System Settings* → *Privacy & Security*, scroll down and click *Open Anyway*.
 
 ## Limits
 
-- **Windows**: Ferrum was tested with Wine, which runs Windows programs on Linux, but not on a real
-  Windows computer yet.
-- **Macs and ARM processors** are not supported.
+- **Where it was tested**: on Debian 13, on macOS 15 and 26, and on Windows Server 2022 and 2025,
+  which are close relatives of Windows 10 and 11. Others should work as well.
+- **ARM processors** are only supported in Macs.
 - **Chess960** and other variants are not supported.
 - **Side lines** of a game are not kept. **Comments** are shown, but cannot be changed.
 - **Dropping a file** onto the window does not work on Linux with Wayland, which most systems use
@@ -203,6 +207,7 @@ The button is at the top right. The most important ones:
 | | Settings | Last game |
 | --- | --- | --- |
 | Windows | `%APPDATA%\Ferrum\config` | `%APPDATA%\Ferrum\data` |
+| Mac | `~/Library/Application Support/Ferrum` | the same folder |
 | Linux | `~/.config/ferrum` | `~/.local/share/ferrum` |
 
 Delete these folders to get rid of them.
@@ -210,5 +215,6 @@ Delete these folders to get rid of them.
 ## The engine in other chess programs
 
 `ferrum-uci` is the engine alone. It comes with every download. Chess programs such as Cute
-Chess, Arena or Banksia can use it: add it there as a UCI engine. If you build Ferrum yourself,
+Chess, Arena or Banksia can use it: add it there as a UCI engine. On a Mac, it is inside Ferrum:
+`/Applications/Ferrum.app/Contents/MacOS/ferrum-uci`. If you build Ferrum yourself,
 `cargo build --release -p ferrum-engine` makes it.
