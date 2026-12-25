@@ -538,10 +538,8 @@ mod tests {
         let game = parse_one(OPERA).game;
         let text = write(&game, Game::ROOT);
         assert!(text.contains("[ECO \"C41\"]"));
-        assert!(
-            text.contains("3... Bg4")
-                || text.contains("Bg4 {This is a weak move already.} 4. dxe5")
-        );
+        let one_line = text.replace('\n', " ");
+        assert!(one_line.contains("3. d4 Bg4 {This is a weak move already.} 4. dxe5"), "{text}");
         assert!(text.lines().all(|l| l.len() <= 80));
         let again = parse_one(&text).game;
         assert_eq!(mainline(&again), mainline(&game));

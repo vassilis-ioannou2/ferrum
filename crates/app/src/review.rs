@@ -18,14 +18,15 @@ use std::time::Duration;
 
 /// Enough to notice every real mistake, and still only a fraction of a second.
 const NODES: u64 = 800_000;
-/// For the question whether a move is brilliant, which does not come up often.
-const NODES_FOR_BRILLIANCE: u64 = 4 * NODES;
-/// Limits both on slow computers.
+/// Limits this on slow computers.
 const LONGEST: Duration = Duration::from_secs(4);
+/// How much more work goes into questions that do not come up often: whether a move
+/// really was a mistake, and whether it is brilliant.
+const CLOSER_LOOK: u64 = 5;
 /// This should never get in the way of the big engine.
 const RESOURCES: Resources = Resources { threads: 1, hash_mb: 16 };
-/// A new opinion replaces the old one only if so many times more work went into it.
-/// Otherwise the marks would keep changing.
+/// While an engine keeps looking at a position, its opinion replaces the old one only if
+/// so many times more work went into it. Otherwise the marks would keep changing.
 const MUCH_MORE: u64 = 4;
 
 /// What is known about a position.
@@ -170,6 +171,8 @@ fn turbulence(chances: &[f32]) -> f32 {
 /// What the small engine is working on.
 enum Task {
     Position(u64),
+    /// The same with a closer look.
+    PositionAgain(u64),
     /// Whether a move is brilliant, and the position in which it was played.
     Move(u64, Move),
 }
@@ -180,6 +183,8 @@ pub struct Reviewer {
     engine: Option<Analyzer>,
     task: Option<Task>,
     opinions: HashMap<u64, Opinion>,
+    /// Positions that had a closer look.
+    confirmed: HashSet<u64>,
     /// Positions the engine could not cope with.
     failed: HashSet<u64>,
     /// Which moves are sound sacrifices. The others that have been looked at are not.
@@ -199,6 +204,7 @@ impl Reviewer {
             engine: None,
             task: None,
             opinions: HashMap::new(),
+            confirmed: HashSet::new(),
             failed: HashSet::new(),
             examined: HashMap::new(),
             learnt: 0,
@@ -211,11 +217,12 @@ impl Reviewer {
     /// `report` is what the big engine says. Returns the move that has just turned
     /// out to be brilliant.
     pub fn update(&mut self, session: &Session, report: Option<&Report>) -> Option<NodeId> {
-        if let Some(report) = report {
-            self.learn(report, NODES);
+        if let Some(report) = report.filter(|report| report.nodes >= NODES) {
+            self.learn(report, MUCH_MORE);
         }
         self.take_in();
-        if self.task.is_none() && !session.is_editing() {
+        // Everything else can wait, a new move cannot.
+        if !matches!(self.task, Some(Task::Position(_))) && !session.is_editing() {
             self.start_next(session);
         }
         let based_on = (session.changes(), self.learnt);
@@ -241,11 +248,12 @@ impl Reviewer {
         &self.summary
     }
 
-    /// Takes over what an engine found out, if it is worth more than what is known.
-    fn learn(&mut self, report: &Report, least: u64) {
-        let Some(best) = report.strongest().filter(|_| report.nodes >= least) else { return };
+    /// Takes over what an engine found out, if at least `times` as much work went into it
+    /// as into what is known.
+    fn learn(&mut self, report: &Report, times: u64) {
+        let Some(best) = report.strongest() else { return };
         let hash = report.pos.hash();
-        if self.opinions.get(&hash).is_none_or(|known| report.nodes >= MUCH_MORE * known.nodes) {
+        if self.opinions.get(&hash).is_none_or(|known| report.nodes >= times * known.nodes) {
             let opinion = Opinion { score: best.score, best: best.mv, nodes: report.nodes };
             self.remember(hash, opinion);
         }
@@ -266,9 +274,16 @@ impl Reviewer {
         let report = engine.report().cloned().filter(|_| engine.status() != Status::Failed);
         match (self.task.take(), report) {
             (Some(Task::Position(hash)), Some(report)) => {
-                self.learn(&report, 0);
+                self.learn(&report, MUCH_MORE);
                 if !self.opinions.contains_key(&hash) {
                     self.failed.insert(hash);
+                }
+            }
+            (Some(Task::PositionAgain(hash)), report) => {
+                // Whatever came out of it, there is no third time.
+                self.confirmed.insert(hash);
+                if let Some(report) = report {
+                    self.learn(&report, 1);
                 }
             }
             (Some(Task::Move(hash, mv)), Some(report)) => {
@@ -282,8 +297,9 @@ impl Reviewer {
         }
     }
 
-    /// Finds something to do: first the position on the board and the one before,
-    /// then all others of the line, and then moves that could be brilliant.
+    /// Finds something to do: first the position on the board and the one before, then
+    /// all others of the line. After that, it is about single moves: those that look
+    /// like mistakes, and those that could be brilliant.
     fn start_next(&mut self, session: &Session) {
         let game = session.game();
         let here = session.current();
@@ -294,36 +310,43 @@ impl Reviewer {
         if let Some(id) = unknown
             && let Ok(pos) = game.position(id)
         {
-            let limits = Limits { nodes: Some(NODES), ..Limits::default() };
             let history = game.repeatable_hashes(id);
-            self.start(Task::Position(pos.hash()), pos, history, Style::Normal, limits);
+            self.start(Task::Position(pos.hash()), pos, history, Style::Normal, 1);
             return;
         }
-        for id in line.into_iter().rev() {
+        if self.task.is_some() {
+            return;
+        }
+        for id in std::iter::once(here).chain(line.into_iter().rev()) {
+            if let Some(doubtful) = self.doubtful(game, id)
+                && let Ok(pos) = game.position(doubtful)
+            {
+                let task = Task::PositionAgain(pos.hash());
+                let history = game.repeatable_hashes(doubtful);
+                self.start(task, pos, history, Style::Normal, CLOSER_LOOK);
+                return;
+            }
             if let Some((pos, mv, before)) = self.could_be_brilliant(game, id) {
-                let limits = Limits { nodes: Some(NODES_FOR_BRILLIANCE), ..Limits::default() };
                 let history = game.parent(id).map_or(Vec::new(), |id| game.repeatable_hashes(id));
                 let task = Task::Move(pos.hash(), mv);
-                self.start(task, pos, history, Style::Verdict { mv, before }, limits);
+                self.start(task, pos, history, Style::Verdict { mv, before }, CLOSER_LOOK);
                 return;
             }
         }
     }
 
-    fn start(
-        &mut self,
-        task: Task,
-        pos: Position,
-        history: Vec<u64>,
-        style: Style,
-        limits: Limits,
-    ) {
+    /// Lets the engine work on something, `effort` times as thoroughly as usual, and
+    /// nothing else.
+    fn start(&mut self, task: Task, pos: Position, history: Vec<u64>, style: Style, effort: u64) {
         let engine = self.engine.get_or_insert_with(|| {
             let mut engine = Analyzer::new(self.ctx.clone());
             engine.configure(RESOURCES);
             engine
         });
-        engine.start(pos, history, style, Limits { move_time: Some(LONGEST), ..limits });
+        let longest = LONGEST * effort as u32;
+        let limits =
+            Limits { nodes: Some(effort * NODES), move_time: Some(longest), ..Limits::default() };
+        engine.start(pos, history, style, limits);
         self.task = Some(task);
     }
 
@@ -334,6 +357,23 @@ impl Reviewer {
                 && !self.failed.contains(&hash)
                 && game.outcome(id).is_none()
         })
+    }
+
+    /// Nobody should be blamed for a mistake because the engine did not look closely
+    /// enough. If this move seems to be one: the position before or after it, unless both
+    /// had a closer look.
+    fn doubtful(&self, game: &Game, id: NodeId) -> Option<NodeId> {
+        use Verdict::{Blunder, Inaccuracy, Mistake};
+        let verdict = self.judge(game, id)?.verdict;
+        let superficial = |id: &NodeId| {
+            self.opinion(game, *id).is_some_and(|known| known.nodes < CLOSER_LOOK * NODES)
+                && game.node(*id).hash().is_some_and(|hash| !self.confirmed.contains(&hash))
+        };
+        let positions = game.parent(id).into_iter().chain([id]);
+        positions
+            .into_iter()
+            .find(superficial)
+            .filter(|_| matches!(verdict, Inaccuracy | Mistake | Blunder))
     }
 
     /// If this was a good move that gives something up, and nobody has judged it yet:
@@ -500,6 +540,47 @@ mod tests {
             let judgement = reviewer.judge(&game, played).unwrap();
             assert_eq!((judgement.verdict, judgement.better), (Verdict::Best, None), "{san}");
         }
+    }
+
+    /// A game in which 1... e5 looks like a blunder, because the engine has overlooked
+    /// something after it.
+    fn misjudged() -> (Reviewer, Session, NodeId) {
+        let game = pgn::split("1. e4 e5 *")[0].parse().unwrap().game;
+        let line = game.path(game.line_end(Game::ROOT));
+        let mut reviewer = Reviewer::new(egui::Context::default());
+        for (id, (score, best)) in line.iter().zip([(30, "e4"), (30, "c5"), (300, "Nf3")]) {
+            let pos = game.position(*id).unwrap();
+            let best = pos.parse_san(best).unwrap();
+            let opinion = Opinion { score: Score::Cp(score), best, nodes: NODES };
+            reviewer.remember(pos.hash(), opinion);
+        }
+        let mut session = Session::default();
+        session.resume(game, line[2]);
+        assert_eq!(reviewer.judge(session.game(), line[2]).unwrap().verdict, Verdict::Blunder);
+        (reviewer, session, line[2])
+    }
+
+    #[test]
+    fn what_looks_like_a_mistake_gets_a_closer_look() {
+        let (mut reviewer, session, e5) = misjudged();
+        reviewer.update(&session, None);
+        while reviewer.task.is_some() {
+            std::thread::sleep(Duration::from_millis(10));
+            reviewer.update(&session, None);
+        }
+        assert_eq!(reviewer.judge(session.game(), e5).unwrap().verdict, Verdict::Good);
+        assert_eq!(reviewer.confirmed.len(), 2, "the positions before and after the move");
+    }
+
+    #[test]
+    fn a_new_move_does_not_wait_for_a_closer_look() {
+        let (mut reviewer, mut session, _) = misjudged();
+        reviewer.update(&session, None);
+        assert!(matches!(reviewer.task, Some(Task::PositionAgain(_))));
+        let mv = session.position().unwrap().parse_san("Nf3").unwrap();
+        assert!(session.play(mv));
+        reviewer.update(&session, None);
+        assert!(matches!(reviewer.task, Some(Task::Position(_))));
     }
 
     #[test]
