@@ -22,8 +22,10 @@ cargo build --locked --profile dist --target $triple -p ferrum -p ferrum-engine
 mkdir -p "$out" "$work/$name"
 cp "$target/$triple/dist/ferrum.exe" "$target/$triple/dist/ferrum-uci.exe" "$work/$name/"
 cp docs/GUIDE.md "$work/$name/"
-cargo run --locked --quiet -p ferrum-tools -- \
-    notices --out "$work/$name/THIRD-PARTY-LICENSES.txt"
+# The compiler puts parts of its own library into the programs, and their notice belongs to them.
+mingw=$(dirname "$(x86_64-w64-mingw32-gcc -print-file-name=libmingw32.a)")
+cargo run --locked --quiet -p ferrum-tools -- notices --out "$work/$name/THIRD-PARTY-LICENSES.txt" \
+    --also "MinGW-w64 runtime=$mingw/../../share/doc/mingw-w64-common/copyright"
 
 rm -f "$out/$name.zip"
 (cd "$work" && zip -qr9 "$out/$name.zip" "$name")

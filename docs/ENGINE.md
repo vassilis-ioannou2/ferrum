@@ -7,6 +7,7 @@ was used to train it.
 - [How strong it is](#how-strong-it-is)
 - [How it thinks](#how-it-thinks)
 - [How it learned chess](#how-it-learned-chess)
+- [Where the ideas come from](#where-the-ideas-come-from)
 - [Brilliant moves](#brilliant-moves)
 - [Try it yourself](#try-it-yourself)
 
@@ -72,6 +73,23 @@ before. In the end, the strongest one judged the positions of the first rounds a
 
 Some of the positions had random armies or shuffled boards. That is why the engine also copes with
 nine knights against two queens, or whatever else you build in the editor.
+
+## Where the ideas come from
+
+All of the code was written for Ferrum, and what the network knows comes from Ferrum's own games.
+But few of the methods are new. Chess programmers have worked them out over decades and shared
+them:
+
+- **Search**: the methods named above are common in strong engines. In many details, Ferrum
+  follows what is known from Stockfish, and a few small formulas are practically the same.
+- **Repetitions**: Marcel van Kervinck had the idea how to see them one move ahead.
+- **Evaluation**: networks that are updated with every move (NNUE) were invented by Yu Nasu for
+  shogi, the Japanese chess. Weights that depend on the king, numbers multiplied in pairs and
+  sets for the number of pieces are known from Stockfish.
+- **Learning**: the network learns with the Adam method. The settings of the search were found
+  with a method called SPSA, which the developers of Stockfish use as well.
+
+How the engine finds brilliant moves was worked out for Ferrum.
 
 ## Brilliant moves
 
