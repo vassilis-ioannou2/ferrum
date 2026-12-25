@@ -34,6 +34,11 @@ libloading = "0.8"
 # makes winit, which eframe uses for its windows, draw one in GNOME's style.
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# For the menu, as eframe does it.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+
 [build-dependencies]
 winresource = "0.1"
 

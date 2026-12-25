@@ -47,6 +47,8 @@ fn run(renderer: Renderer, file: Option<PathBuf>, started: &Cell<bool>) -> efram
         options,
         Box::new(move |cc| {
             started.set(true);
+            #[cfg(target_os = "macos")]
+            remove_services();
             let mut app = FerrumApp::new(&cc.egui_ctx, storage).with_sound();
             if let Some(path) = file {
                 app.open_path(&cc.egui_ctx, &path);
@@ -54,6 +56,22 @@ fn run(renderer: Renderer, file: Option<PathBuf>, started: &Cell<bool>) -> efram
             Ok(Box::new(app))
         }),
     )
+}
+
+/// Takes "Services" out of the menu. When the first shortcut is used, macOS would ask other
+/// programs what belongs there, and the window can stand still for seconds.
+#[cfg(target_os = "macos")]
+fn remove_services() {
+    let Some(thread) = objc2::MainThreadMarker::new() else { return };
+    let application = objc2_app_kit::NSApplication::sharedApplication(thread);
+    let Some(services) = application.servicesMenu() else { return };
+    if let Some(menu) = application.mainMenu().and_then(|bar| bar.itemAtIndex(0)?.submenu()) {
+        let place = menu.indexOfItemWithSubmenu(Some(&services));
+        if place >= 0 {
+            menu.removeItemAtIndex(place);
+        }
+    }
+    application.setServicesMenu(None);
 }
 
 /// Shows an error even if there is no console and no window.
