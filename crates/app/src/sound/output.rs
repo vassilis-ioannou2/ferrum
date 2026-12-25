@@ -6,8 +6,14 @@
 
 pub use platform::run;
 
+/// Loudspeakers fall asleep when there is nothing to play. A moment of silence, in samples,
+/// wakes them up, or they would swallow the beginning of the sound.
+#[cfg(any(target_os = "linux", windows, test))]
+const SILENCE: usize = crate::sound::synth::RATE as usize / 25;
+
 #[cfg(target_os = "linux")]
 mod platform {
+    use super::SILENCE;
     use crate::sound::synth::RATE;
     use crate::sound::{Request, Sound};
     use libloading::{Library, Symbol};
@@ -179,8 +185,11 @@ mod platform {
             voices.extend(requests.try_iter().map(voice));
             if device.is_none() && Instant::now() >= no_device_until {
                 device = Device::open(&alsa, &name);
-                if device.is_none() {
-                    no_device_until = Instant::now() + RETRY;
+                match &device {
+                    Some(open) => {
+                        open.write(&[0; SILENCE * CHANNELS]);
+                    }
+                    None => no_device_until = Instant::now() + RETRY,
                 }
             }
             let Some(open) = &device else {
@@ -291,11 +300,11 @@ mod platform {
     }
 }
 
-/// Puts samples into the form of a WAV file with a single channel.
+/// Puts samples, after a moment of silence, into the form of a WAV file with a single channel.
 #[cfg(any(windows, test))]
 pub fn wav(samples: &[f32], gain: f32) -> Vec<u8> {
     use crate::sound::synth::RATE;
-    let size = samples.len() as u32 * 2;
+    let size = (SILENCE + samples.len()) as u32 * 2;
     let mut file = Vec::with_capacity(44 + size as usize);
     file.extend(b"RIFF");
     file.extend((36 + size).to_le_bytes());
@@ -310,6 +319,7 @@ pub fn wav(samples: &[f32], gain: f32) -> Vec<u8> {
     file.extend(16u16.to_le_bytes());
     file.extend(b"data");
     file.extend(size.to_le_bytes());
+    file.resize(file.len() + SILENCE * 2, 0);
     for sample in samples {
         let value = (sample * gain).clamp(-1.0, 1.0) * f32::from(i16::MAX);
         file.extend((value as i16).to_le_bytes());
@@ -324,12 +334,13 @@ mod tests {
     #[test]
     fn a_wav_file_has_the_right_shape() {
         let file = wav(&[0.0, 1.0, -1.0, 9.0], 0.5);
-        assert_eq!(file.len(), 44 + 8);
+        assert_eq!(file.len(), 44 + SILENCE * 2 + 8);
         assert_eq!(&file[..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(file[4..8].try_into().unwrap()) as usize, file.len() - 8);
         assert_eq!(&file[36..40], b"data");
         let samples: Vec<i16> =
             file[44..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-        assert_eq!(samples, [0, 16383, -16383, 32767]);
+        assert!(samples[..SILENCE].iter().all(|s| *s == 0));
+        assert_eq!(samples[SILENCE..], [0, 16383, -16383, 32767]);
     }
 }
