@@ -57,12 +57,23 @@ struct Notice {
     until: f64,
 }
 
+/// The position to think about, together with everything else that matters for what
+/// is going to be said about it.
+#[derive(Clone, PartialEq)]
+struct Subject {
+    pos: Position,
+    /// Half-moves since the last capture, and the number of the next move. Two
+    /// positions count as equal without these.
+    counters: (u32, u32),
+    /// Hashes of the earlier positions that may be repeated.
+    history: Vec<u64>,
+}
+
 /// What the engine should be doing. Whenever this changes, the search starts
 /// again.
 #[derive(Clone, PartialEq)]
 struct Task {
-    pos: Position,
-    history: Vec<u64>,
+    subject: Subject,
     style: Style,
     /// The engine plays its move at the end.
     play: Option<Thinking>,
@@ -101,7 +112,9 @@ pub struct FerrumApp {
     task: Option<Task>,
     wishes: Wishes,
     /// The position the wishes are about, if it can be analysed.
-    subject: Option<(Position, Vec<u64>)>,
+    subject: Option<Subject>,
+    /// The state of the session that the engine and the review know about.
+    followed: Option<u64>,
     eval_bar: EvalBar,
     reviewer: Reviewer,
     /// The candidate move under the pointer.
@@ -174,6 +187,7 @@ impl FerrumApp {
             task: None,
             wishes: Wishes::default(),
             subject: None,
+            followed: None,
             eval_bar: EvalBar::default(),
             reviewer: Reviewer::new(ctx.clone()),
             preview: None,
@@ -260,7 +274,7 @@ impl FerrumApp {
 
     fn load_fen(&mut self, ctx: &egui::Context, fen: &str) -> bool {
         match Setup::from_fen(fen) {
-            Ok(setup) if self.session.is_editing() => self.session.edit(|board| *board = setup),
+            Ok(setup) if self.session.is_editing() => self.session.edit_all(setup),
             Ok(setup) => self.session.load_setup(setup),
             Err(error) => {
                 self.notify(ctx, format!("Invalid FEN: {error}"), NoticeKind::Error);
@@ -316,6 +330,10 @@ impl FerrumApp {
         self.session.begin_edit();
         self.tool = Tool::Arrange;
         self.board.reset_interaction();
+    }
+
+    fn toggle_editor(&mut self) {
+        if self.session.is_editing() { self.finish_edit() } else { self.begin_edit() }
     }
 
     fn leave_editor(&mut self) {
@@ -415,8 +433,8 @@ impl FerrumApp {
 
     /// The engine's findings about the position on the board, if there are any.
     pub fn report(&self) -> Option<&Report> {
-        let (pos, _) = self.subject.as_ref()?;
-        self.analyzer.report().filter(|r| r.pos == *pos && !r.candidates.is_empty())
+        let subject = self.subject.as_ref()?;
+        self.analyzer.report().filter(|r| r.pos == subject.pos && !r.candidates.is_empty())
     }
 
     pub fn engine_status(&self) -> Status {
@@ -428,13 +446,31 @@ impl FerrumApp {
         self.reviewer.summary()
     }
 
-    /// Decides what the engine should do now and makes it so. Called at the
-    /// beginning of every frame, before anything is drawn.
+    /// Lets the engine and the review do their work.
+    fn follow_session(&mut self) {
+        self.followed = Some(self.session.changes());
+        self.drive_engine();
+        self.drive_review();
+    }
+
+    /// The same, but only if something has changed. Nothing that was found out about
+    /// one position may ever be shown together with another one.
+    fn catch_up(&mut self) {
+        if self.followed != Some(self.session.changes()) {
+            self.follow_session();
+        }
+    }
+
+    /// Decides what the engine should do now and makes it so.
     fn drive_engine(&mut self) {
         let finished = self.analyzer.poll();
         let outcome = self.session.outcome();
         let subject = match self.session.position() {
-            Ok(pos) if outcome.is_none() => Some((pos, self.session.history())),
+            Ok(pos) if outcome.is_none() => Some(Subject {
+                pos,
+                counters: (pos.halfmove_clock(), pos.fullmove_number()),
+                history: self.session.history(),
+            }),
             _ => None,
         };
         if subject != self.subject {
@@ -442,7 +478,7 @@ impl FerrumApp {
             self.wishes = Wishes::default();
         }
 
-        let task = self.subject.as_ref().and_then(|(pos, history)| {
+        let task = self.subject.as_ref().and_then(|subject| {
             let (settings, wishes) = (&self.settings, &self.wishes);
             let its_turn = self.engine_to_move();
             let by_itself = its_turn && self.session.is_at_end() && !wishes.pause;
@@ -466,8 +502,7 @@ impl FerrumApp {
                 None => Some(settings.analysis_seconds).filter(|s| *s > 0.0),
             };
             Some(Task {
-                pos: *pos,
-                history: history.clone(),
+                subject: subject.clone(),
                 style: if brilliant {
                     Style::Brilliant { before: self.session.before(), to_play: play.is_some() }
                 } else {
@@ -495,8 +530,8 @@ impl FerrumApp {
                         multipv: task.lines,
                         ..Limits::default()
                     };
-                    let (history, style) = (task.history.clone(), task.style.clone());
-                    self.analyzer.start(task.pos, history, style, limits);
+                    let Subject { pos, history, .. } = task.subject.clone();
+                    self.analyzer.start(pos, history, task.style.clone(), limits);
                 }
                 None if self.wishes.pause => self.analyzer.stop(),
                 None => self.analyzer.reset(),
@@ -717,8 +752,8 @@ impl FerrumApp {
         if pressed(Modifiers::NONE, Key::F) {
             self.settings.flipped = !self.settings.flipped;
         }
-        if pressed(Modifiers::NONE, Key::E) && !self.session.is_editing() {
-            self.begin_edit();
+        if pressed(Modifiers::NONE, Key::E) {
+            self.toggle_editor();
         }
         if pressed(Modifiers::NONE, Key::A) {
             let running = self.analyzer.is_running() && !self.is_quiet();
@@ -829,9 +864,14 @@ impl FerrumApp {
                 .margin(Margin::symmetric(8, 6));
             let response = ui.add(edit).labelled_by(label.id);
             if response.lost_focus() {
-                let entered = ui.input(|i| i.key_pressed(Key::Enter));
+                let pressed = |key| ui.input(|i| i.key_pressed(key));
+                let entered = pressed(Key::Enter);
                 let text = self.fen_text.clone();
-                if entered && !self.load_text(&ctx, &text) {
+                // What was typed also counts if the next thing is a click somewhere else.
+                let given_up = pressed(Key::Escape)
+                    || text == self.session.setup().to_fen()
+                    || (text.trim().is_empty() && !entered);
+                if !given_up && !self.load_text(&ctx, &text) && entered {
                     // The text stays, so that the mistake can be corrected.
                     response.request_focus();
                 } else {
@@ -952,7 +992,7 @@ impl FerrumApp {
                 .on_hover_text("Put any piece on any square (E)")
                 .clicked()
             {
-                if editing { self.finish_edit() } else { self.begin_edit() }
+                self.toggle_editor();
             }
             if flat_button(ui, icons::ARROWS_DOWN_UP, "Flip board", true)
                 .on_hover_text("Look at the board from the other side (F)")
@@ -1027,7 +1067,10 @@ impl FerrumApp {
         });
         match action {
             Some(MoveListAction::Show(node)) => self.navigate(|s| s.go_to(node)),
-            Some(MoveListAction::Delete(node)) => self.session.delete_from(node),
+            Some(MoveListAction::Delete(node)) => {
+                self.session.delete_from(node);
+                self.board.reset_interaction();
+            }
             None => {}
         }
     }
@@ -1235,20 +1278,21 @@ impl eframe::App for FerrumApp {
         let revision = self.session.revision();
         self.session.take_turns(self.settings.auto_respond);
         self.handle_shortcuts(&ctx);
-        self.drive_engine();
-        self.drive_review();
+        self.follow_session();
 
         let bar = |fill, x, y| Frame::new().fill(fill).inner_margin(Margin::symmetric(x, y));
         Panel::top("toolbar")
             .exact_size(42.0)
             .frame(bar(theme::PANEL, 16, 6))
             .show(ui, |ui| self.toolbar(ui));
+        self.catch_up();
         let width = SIDE_PANEL_WIDTH.min(ui.available_width() * 0.45);
         Panel::right("side")
             .exact_size(width)
             .resizable(false)
             .frame(bar(theme::PANEL, 14, 12))
             .show(ui, |ui| self.side_panel(ui));
+        self.catch_up();
         CentralPanel::default()
             .frame(
                 Frame::new()
@@ -1276,6 +1320,7 @@ impl eframe::App for FerrumApp {
                 }
             }
         }
+        self.catch_up();
         self.notice_bar(ui);
         self.track_window(&ctx);
         self.store_settings(&ctx);

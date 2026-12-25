@@ -10,7 +10,7 @@ use crate::session::{Session, has_verdict};
 use crate::settings::Resources;
 use crate::theme;
 use eframe::egui::{self, Color32};
-use ferrum_core::{Color, Game, Move, NodeId, Outcome, Position, pgn};
+use ferrum_core::{Color, Game, Move, NodeId, NodeKind, Outcome, Position, pgn};
 use ferrum_engine::brilliant::{Sacrifice, is_sacrifice};
 use ferrum_engine::{Limits, Score};
 use std::collections::{HashMap, HashSet};
@@ -123,8 +123,8 @@ pub struct Judgement {
 pub struct Summary {
     /// Judgements of all moves of the game, as far as they are known.
     pub judgements: HashMap<NodeId, Judgement>,
-    /// The line on display from beginning to end, with White's chances to win from
-    /// 0 to 1.
+    /// The line on display from beginning to end, without passes, and White's chances to
+    /// win from 0 to 1.
     pub line: Vec<(NodeId, Option<f32>)>,
     /// How close White and Black came to the best moves, in percent.
     pub accuracy: [Option<f32>; 2],
@@ -401,7 +401,9 @@ impl Reviewer {
             Color::White => chances(before.score) - after,
             Color::Black => after - chances(before.score),
         };
-        let better = (mv != before.best).then_some(before.best);
+        // Nothing can be better than checkmate.
+        let mate = matches!(game.outcome(id), Some(Outcome::Checkmate { .. }));
+        let better = (mv != before.best && !mate).then_some(before.best);
         let (verdict, lost) = if node.nags.contains(&pgn::BRILLIANT) {
             (Verdict::Brilliant, 0.0)
         } else if better.is_none() {
@@ -418,7 +420,7 @@ impl Reviewer {
         let judgements: HashMap<_, _> = game.reachable().into_iter().filter_map(judged).collect();
         let line = line(session);
         let waiting = line.iter().filter(|id| self.is_unknown(game, **id)).count();
-        let line: Vec<_> = line.into_iter().map(|id| (id, self.chances(game, id))).collect();
+        let mut line: Vec<_> = line.into_iter().map(|id| (id, self.chances(game, id))).collect();
 
         // Each move counts according to how turbulent the game was around it.
         let window = (line.len() / 10).clamp(2, 8);
@@ -433,6 +435,8 @@ impl Reviewer {
                     .push((accuracy(judgement.lost), turbulence(&around)));
             }
         }
+        // Nobody wants to look at a pass, as nothing changes on the board.
+        line.retain(|(id, _)| game.node(*id).kind != NodeKind::Null);
         Summary { judgements, line, accuracy: moves.map(|moves| summed_up(&moves)), waiting }
     }
 
@@ -481,6 +485,32 @@ mod tests {
         assert_eq!(Verdict::of(lost(20, -300)), Verdict::Blunder);
         assert_eq!(Verdict::of(lost(900, 700)), Verdict::Good);
         assert_eq!(Verdict::of(lost(-20, 10)), Verdict::Good, "a gain is no loss");
+    }
+
+    #[test]
+    fn checkmate_is_always_the_best_move() {
+        let fen = "7k/8/5KQ1/8/8/8/8/R7 w - - 0 1";
+        for (san, other) in [("Qg7#", "Ra8#"), ("Ra8#", "Qg7#")] {
+            let mut game = Game::new(ferrum_core::Setup::from_fen(fen).unwrap());
+            let pos = game.position(Game::ROOT).unwrap();
+            let played = game.add_move(Game::ROOT, pos.parse_san(san).unwrap()).unwrap();
+            let best = pos.parse_san(other).unwrap();
+            let mut reviewer = Reviewer::new(egui::Context::default());
+            reviewer.remember(pos.hash(), Opinion { score: Score::Mate(1), best, nodes: 1 });
+            let judgement = reviewer.judge(&game, played).unwrap();
+            assert_eq!((judgement.verdict, judgement.better), (Verdict::Best, None), "{san}");
+        }
+    }
+
+    #[test]
+    fn a_pass_is_not_a_step_of_the_graph() {
+        let game = pgn::split("1. e4 -- 2. d4 e5 *")[0].parse().unwrap().game;
+        let mut session = Session::default();
+        session.resume(game.clone(), game.line_end(Game::ROOT));
+        let summary = Reviewer::new(egui::Context::default()).summarise(&session);
+        let moves = summary.line.iter().map(|(id, _)| game.node(*id).san.as_str());
+        assert_eq!(moves.collect::<Vec<_>>(), ["", "e4", "d4", "e5"]);
+        assert_eq!(summary.waiting, 5, "but the position after it has to be looked at");
     }
 
     #[test]

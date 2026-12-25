@@ -6,7 +6,7 @@
 
 use crate::engine::{Engine, Info, Limits, STACK_SIZE, nodes_per_second};
 use crate::time::Clock;
-use crate::{DEFAULT_HASH_MB, MAX_MULTIPV, MAX_THREADS};
+use crate::{DEFAULT_HASH_MB, MAX_MULTIPV, MAX_THREADS, Score};
 use ferrum_core::{Position, perft_divide};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
@@ -66,6 +66,7 @@ enum State {
     Searching {
         thread: JoinHandle<Box<Engine>>,
         stop: Arc<AtomicBool>,
+        /// It may never come to an end by itself.
         endless: bool,
     },
     /// Only while switching between the other two.
@@ -78,6 +79,8 @@ struct Session {
     /// The position before the last move, if there was one.
     before: Option<Position>,
     hashes: Vec<u64>,
+    threads: usize,
+    hash_mb: usize,
     multipv: usize,
     overhead: Duration,
     brilliant: bool,
@@ -98,6 +101,8 @@ pub fn run() {
         pos: Position::start(),
         before: None,
         hashes: Vec::new(),
+        threads: 1,
+        hash_mb: DEFAULT_HASH_MB,
         multipv: 1,
         overhead: Duration::from_millis(20),
         brilliant: false,
@@ -135,7 +140,7 @@ impl Session {
             }
             let engine = thread.join().unwrap_or_else(|_| {
                 say(format_args!("info string the search failed; starting afresh"));
-                Box::new(Engine::new(1, DEFAULT_HASH_MB))
+                Box::new(Engine::new(self.threads, self.hash_mb))
             });
             self.state = State::Idle(engine);
         }
@@ -204,7 +209,7 @@ impl Session {
             "eval" => {
                 let mut evaluator = crate::nnue::Evaluator::new();
                 evaluator.reset(&self.pos);
-                let score = crate::Score::Cp(evaluator.evaluate(&self.pos));
+                let score = Score::Cp(evaluator.evaluate(&self.pos));
                 say(format_args!("{score} for the side to move"));
             }
             _ => say(format_args!("info string unknown command: {command}")),
@@ -221,8 +226,15 @@ impl Session {
         };
         let number = value.parse::<usize>();
         match (name.to_ascii_lowercase().as_str(), number) {
-            ("hash", Ok(n)) => self.engine().set_hash_mb(n.clamp(1, MAX_HASH_MB)),
-            ("threads", Ok(n)) => self.engine().set_threads(n),
+            ("hash", Ok(n)) => {
+                self.hash_mb = n.clamp(1, MAX_HASH_MB);
+                let megabytes = self.hash_mb;
+                self.engine().set_hash_mb(megabytes);
+            }
+            ("threads", Ok(n)) => {
+                self.threads = n;
+                self.engine().set_threads(n);
+            }
             ("multipv", Ok(n)) => self.multipv = n.clamp(1, MAX_MULTIPV),
             ("move overhead", Ok(n)) => self.overhead = Duration::from_millis(n.min(5000) as u64),
             ("clear hash", _) => self.engine().clear(),
@@ -299,6 +311,8 @@ impl Session {
                 None => Vec::new(),
             },
         };
+        // How soon the mate has to come that is being looked for.
+        let mate = value("mate").map(|n| n.clamp(1, 1000) as i32);
         let endless = !limits.is_limited() || words.contains(&"infinite");
 
         self.finish(true);
@@ -311,6 +325,10 @@ impl Session {
         let work = move || {
             let mut last_counters = Instant::now();
             let mut report = |info: &Info| {
+                let score = info.lines.first().map(|line| line.score);
+                if matches!(score, Some(Score::Mate(n)) if n > 0 && mate.is_some_and(|m| n <= m)) {
+                    flag.store(true, Relaxed);
+                }
                 if info.new_lines {
                     print_info(info);
                 } else if last_counters.elapsed() >= Duration::from_secs(1) {
@@ -335,7 +353,7 @@ impl Session {
                 say(format_args!("info string brilliant"));
             }
             // The protocol does not allow an answer before `stop`.
-            while endless && !flag.load(Relaxed) {
+            while endless && mate.is_none() && !flag.load(Relaxed) {
                 std::thread::sleep(Duration::from_millis(1));
             }
             match (result.best, result.lines.first().and_then(|l| l.pv.get(1))) {

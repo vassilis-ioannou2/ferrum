@@ -1,5 +1,6 @@
 //! Forsyth-Edwards Notation.
 
+use crate::pgn::with_hyphens;
 use crate::position::Position;
 use crate::setup::Setup;
 use crate::types::{CastlingRights, Color, Piece, Square};
@@ -55,6 +56,7 @@ impl Setup {
     /// Parses a FEN. Only the syntax is checked, so impossible positions load
     /// fine and can be repaired in the editor. Trailing fields may be omitted.
     pub fn from_fen(fen: &str) -> Result<Setup, FenError> {
+        let fen = with_hyphens(fen);
         let mut fields = fen.split_whitespace();
         let placement = fields.next().ok_or(FenError::Empty)?;
         let mut setup = Setup::empty();
@@ -206,7 +208,7 @@ mod tests {
     fn missing_fields_get_defaults() {
         let setup = Setup::from_fen("4k3/8/8/8/8/8/8/4K3").unwrap();
         assert_eq!(setup.to_fen(), "4k3/8/8/8/8/8/8/4K3 w - - 0 1");
-        let setup = Setup::from_fen("  4k3/8/8/8/8/8/8/4K3   b  -  - ").unwrap();
+        let setup = Setup::from_fen("  4k3/8/8/8/8/8/8/4K3   b  –  − ").unwrap();
         assert_eq!(setup.to_fen(), "4k3/8/8/8/8/8/8/4K3 b - - 0 1");
     }
 

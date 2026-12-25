@@ -433,11 +433,13 @@ impl<'a> Searcher<'a> {
     fn report(&mut self, multipv: usize, iteration_done: bool) {
         let depth = self.root_depth;
         let Some(control) = &mut self.control else { return };
-        // The first iterations fly by; do not report every line of them.
-        if !iteration_done && control.start.elapsed() < Duration::from_millis(200) {
+        // The first iterations fly by; do not report every line of them. During the very
+        // first one, some lines are not known yet.
+        let flies_by = depth == 1 || control.start.elapsed() < Duration::from_millis(200);
+        if !iteration_done && flies_by {
             return;
         }
-        control.lines = lines(&self.root_moves, multipv, depth);
+        control.lines = in_order(lines(&self.root_moves, multipv, depth));
         self.send_info(true);
     }
 
@@ -1453,7 +1455,17 @@ impl Tried {
     }
 }
 
-/// The best lines in presentable form.
+/// Makes lines from two iterations fit together. The newer one has shown that the others
+/// are not better than the best move, whatever was thought before.
+pub(crate) fn in_order(mut lines: Vec<Line>) -> Vec<Line> {
+    for i in 1..lines.len() {
+        lines[i].score = lines[i].score.min(lines[i - 1].score);
+    }
+    lines
+}
+
+/// The best lines in presentable form. If the last iteration is not finished, the others
+/// come from the one before.
 pub(crate) fn lines(root_moves: &[RootMove], multipv: usize, depth: i32) -> Vec<Line> {
     root_moves
         .iter()

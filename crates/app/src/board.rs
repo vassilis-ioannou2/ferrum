@@ -182,12 +182,8 @@ impl BoardState {
         self.stroke = None;
     }
 
-    pub fn is_choosing_promotion(&self) -> bool {
+    fn is_choosing_promotion(&self) -> bool {
         !self.promotion.is_empty()
-    }
-
-    pub fn is_dragging(&self) -> bool {
-        self.drag.is_some()
     }
 
     /// Picks up a new piece from the editor's palette.

@@ -553,6 +553,84 @@ fn a_mistyped_fen_can_be_corrected() {
     ui.key_press(Key::Escape);
     ui.run_steps(3);
     assert_eq!(shown(&ui), "8/8/8/4k3/8/8/4Q3/4K3 w - - 0 1");
+    // And whoever goes on without pressing Enter still means what was typed.
+    ui.get_by_role(Role::TextInput).focus();
+    ui.run_steps(2);
+    ui.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    ui.event(Event::Text("8/8/8/4k3/8/8/4R3/4K3 b - - 7 60".into()));
+    ui.run_steps(2);
+    press(&mut ui, "Done");
+    assert!(!ui.state().session.is_editing());
+    assert_eq!(fen(&ui), "8/8/8/4k3/8/8/4R3/4K3 b - - 7 60");
+}
+
+#[test]
+fn the_editor_opens_and_closes_with_the_same_key() {
+    let mut ui = launch();
+    ui.key_press(Key::E);
+    ui.run_steps(2);
+    assert!(ui.state().session.is_editing());
+    drag(&mut ui, "a1", "a5");
+    ui.key_press(Key::E);
+    ui.run_steps(2);
+    assert!(!ui.state().session.is_editing());
+    assert_eq!(piece(&ui, "a5"), Some(Piece::WhiteRook));
+    // Starting again does not lose what is being edited either.
+    ui.key_press(Key::E);
+    ui.run_steps(2);
+    drag(&mut ui, "h1", "h5");
+    press(&mut ui, "Reset");
+    assert_eq!(piece(&ui, "h5"), None);
+    press(&mut ui, "Undo");
+    assert_eq!(piece(&ui, "h5"), Some(Piece::WhiteRook));
+}
+
+#[test]
+fn no_move_is_missing_from_the_list() {
+    let mut ui = launch();
+    // Black moves twice in a row, and later White does.
+    for (from, to) in [("e2", "e4"), ("e7", "e5"), ("d7", "d5"), ("g1", "f3"), ("b1", "c3")] {
+        drag(&mut ui, from, to);
+    }
+    for san in ["e4", "e5", "d5", "Nf3", "Nc3"] {
+        assert_eq!(ui.query_all_by_label(san).count(), 1, "{san}");
+    }
+    let left = |san: &str| ui.get_by_label(san).rect().left();
+    assert_eq!((left("e4"), left("e5")), (left("Nf3"), left("d5")), "in two straight columns");
+    screenshot(&mut ui, "moves-out-of-turn");
+}
+
+#[test]
+fn notes_of_chess_sites_for_programs_are_not_shown() {
+    let mut ui = launch();
+    ui.event(Event::Paste(
+        "1. e4 { [%clk 0:03:00] } 1... c5 { [%eval 0.25] [%clk 0:02:59] } 2. Nf3 { A normal \
+         move. [%clk 0:02:58] } 2... d6 *"
+            .into(),
+    ));
+    ui.run_steps(3);
+    screenshot(&mut ui, "clocks");
+    assert!(ui.query_by_label_contains("%").is_none());
+    ui.get_by_label("A normal move.");
+    let middle = |ui: &Ui, san: &str| ui.get_by_label(san).rect().center().y;
+    assert_eq!(middle(&ui, "e4"), middle(&ui, "c5"), "they stand in the same line");
+    // They still belong to the game.
+    let game = ui.state().session.game();
+    let copied = ferrum_core::pgn::write(game, ferrum_core::Game::ROOT);
+    assert_eq!(copied.matches("%clk").count(), 3, "{copied}");
+}
+
+#[test]
+fn how_close_the_fifty_move_rule_is_matters() {
+    let mut ui = launch_with(modest());
+    let score = |ui: &Ui| ui.state().report().unwrap().best().unwrap().score;
+    ui.event(Event::Paste("7k/8/8/8/8/8/R7/K7 w - - 0 1".into()));
+    wait_for_analysis(&mut ui);
+    assert!(score(&ui).expected_points() > 0.9);
+    ui.event(Event::Paste("7k/8/8/8/8/8/R7/K7 w - - 99 80".into()));
+    ui.run_steps(2);
+    wait_for_analysis(&mut ui);
+    assert_eq!(score(&ui), Score::Cp(0), "the next move ends the game");
 }
 
 #[test]
@@ -606,6 +684,16 @@ fn settings_window() {
         if power == "Custom" {
             labels.extend(["Threads", "Memory", "Depth"]);
             assert_eq!(ui.query_all_by_label("Depth").count(), 1);
+            // The values can also be typed, in the way they are shown.
+            for text in ["64 MB", ""] {
+                let values = ui.get_all_by_role(Role::SpinButton).map(|value| value.rect());
+                let memory = values.collect::<Vec<_>>()[1].center();
+                click_at(&mut ui, memory, PointerButton::Primary);
+                ui.event(Event::Text(text.into()));
+                ui.key_press(Key::Enter);
+                ui.run_steps(2);
+                assert_eq!(ui.state().settings.hash_mb, 64, "{text}");
+            }
         }
         for label in labels {
             let rect = ui.get_by_label(label).rect();
@@ -1184,6 +1272,39 @@ fn a_loaded_game_is_reviewed_from_beginning_to_end() {
     assert!(!verdicts[..8].iter().any(bad), "{verdicts:?}");
     assert!(ui.state().review().line.iter().all(|(_, chances)| chances.is_some()));
     screenshot(&mut ui, "review-loaded");
+    // At the beginning there is no move to talk about.
+    press(&mut ui, "First position");
+    ui.get_by_label("Go through the moves to see how good they were");
+    press(&mut ui, "Reset");
+    ui.get_by_label("Judges every move as soon as it is played");
+}
+
+#[test]
+fn the_review_never_mixes_up_two_games() {
+    let mut ui = launch();
+    press(&mut ui, "Game review");
+    // The same number of moves, but none of them fits the other game.
+    let games = ["1. a4 h5 2. a5 *", "1. e4 e5 2. Nf3 *"];
+    for game in games {
+        ui.event(Event::Paste(game.into()));
+        ui.run_steps(2);
+        wait(&mut ui, "everything is judged", |app| app.review().waiting == 0);
+    }
+    // In every single frame, what is said has to be about the game on the board.
+    for button in ["Undo", "Redo", "Undo", "Redo", "Reset", "Undo"] {
+        ui.get_by_label(button).click();
+        for _ in 0..3 {
+            ui.step();
+            let app = ui.state();
+            assert!(app.report().is_none_or(|r| r.pos == app.session.position().unwrap()));
+            let game = app.session.game();
+            for (id, judgement) in &app.review().judgements {
+                assert!(game.reachable().contains(id), "{button}: {id:?} is of another game");
+                let before = game.position(game.parent(*id).unwrap()).unwrap();
+                assert!(judgement.better.is_none_or(|mv| before.is_legal(mv)), "{button}");
+            }
+        }
+    }
 }
 
 #[test]

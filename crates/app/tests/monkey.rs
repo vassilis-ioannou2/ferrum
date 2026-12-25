@@ -5,13 +5,14 @@
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use ferrum_app::FerrumApp;
+use ferrum_app::analysis::Report;
 use ferrum_app::autosave::Autosave;
 use ferrum_app::session::Session;
 use ferrum_app::settings::{EngineSide, Power, Settings, Thinking};
 use ferrum_core::{Game, NodeId, pgn};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-const TEXTS: [&str; 12] = [
+const TEXTS: [&str; 15] = [
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
     "n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1",
@@ -23,6 +24,9 @@ const TEXTS: [&str; 12] = [
     "1. e4 e5 2. Nf3 (2. f4 exf4) 2... Nc6 3. Bb5 a6 *",
     "[SetUp \"1\"]\n[FEN \"4k3/P7/8/8/8/8/8/4K3 w - - 0 1\"]\n\n1. a8=Q+ Kd7 1/2-1/2",
     "1. e4 e5 2. Ke3 *",
+    "7k/8/8/8/8/8/R7/K7 b - - 57 80",
+    "[White \"A\"]\n\n1. e4 {[%eval 0.3] [%clk 0:05:00]} e5 {Good.} 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0",
+    "[White \"A\"]\n\n1. d4 d5 1-0\n\n[White \"B\"]\n\n1. c4 e5 2. Nc3 0-1\n",
     "nonsense \u{1F600} \0",
 ];
 
@@ -58,6 +62,19 @@ impl Random {
 fn boards(game: &Game) -> Vec<String> {
     let end = game.line_end(Game::ROOT);
     game.path(end).into_iter().map(|id| game.node(id).setup.to_fen()).collect()
+}
+
+/// Everything on display has to be about the position on the board.
+fn check_display(app: &FerrumApp) {
+    let about_this = |report: &Report| Ok(report.pos) == app.session.position();
+    assert!(app.report().is_none_or(about_this), "the analysis is about another position");
+    let game = app.session.game();
+    let all = game.reachable();
+    for (id, judgement) in &app.review().judgements {
+        assert!(all.contains(id), "the review is about another game");
+        let before = game.position(game.parent(*id).unwrap()).unwrap();
+        assert!(judgement.better.is_none_or(|mv| before.is_legal(mv)), "it recommends nonsense");
+    }
 }
 
 fn check(session: &mut Session, thorough: bool) {
@@ -163,6 +180,7 @@ fn play(seed: u64, steps: usize) {
             }
             _ => {
                 let settings = &mut ui.state_mut().settings;
+                settings.review = random.below(3) > 0;
                 settings.auto_respond = random.below(3) > 0;
                 settings.show_both = random.below(2) == 0;
                 settings.engine_side =
@@ -177,19 +195,15 @@ fn play(seed: u64, steps: usize) {
             let settings = &mut ui.state_mut().settings;
             (settings.power, settings.threads, settings.hash_mb) = (Power::Custom, 1, 1);
             (settings.move_seconds, settings.longest_seconds) = (0.1, 1.0);
-            ui.run_steps(2);
+            for _ in 0..2 {
+                ui.step();
+                check_display(ui.state());
+            }
             if step % 16 == 0 {
                 std::thread::sleep(std::time::Duration::from_millis(random.below(150) as u64));
-                ui.run_steps(2);
-            }
-            // After a move of the engine, the display may be one frame behind.
-            let up_to_date = |app: &FerrumApp| {
-                app.report().is_none_or(|report| Ok(report.pos) == app.session.position())
-            };
-            if !up_to_date(ui.state()) {
                 ui.step();
+                check_display(ui.state());
             }
-            assert!(up_to_date(ui.state()), "the analysis is about another position");
             let app = ui.state_mut();
             check(&mut app.session, step % 16 == 0);
         }));

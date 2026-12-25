@@ -5,7 +5,7 @@ use crate::endgame;
 use crate::history::History;
 use crate::nnue::Evaluator;
 use crate::score::Score;
-use crate::search::{Control, Counter, MAX_DEPTH, RootMove, Searcher, Shared, lines};
+use crate::search::{Control, Counter, MAX_DEPTH, RootMove, Searcher, Shared, in_order, lines};
 use crate::time::{Budget, Clock};
 use crate::tt::Table;
 use crate::{MAX_MULTIPV, MAX_THREADS};
@@ -77,6 +77,9 @@ pub(crate) struct Job {
     pub nodes: Option<u64>,
     pub soft_nodes: Option<u64>,
     pub multipv: usize,
+    /// Several lines are a list for somebody to look at, and have to fit together. If
+    /// not, the latest news about each of them matter more.
+    pub list: bool,
     /// Only consider these moves; empty means all.
     pub only: Vec<Move>,
 }
@@ -221,15 +224,19 @@ impl Engine {
     /// Replaces the hash table. Its previous content is lost.
     pub fn set_hash_mb(&mut self, megabytes: usize) {
         if megabytes != self.table.megabytes() {
-            // Free the old one first; both together might not fit.
-            self.table = Table::new(1);
-            self.table = Table::new(megabytes);
+            self.replace_table(megabytes);
         }
+    }
+
+    fn replace_table(&mut self, megabytes: usize) {
+        // Free the old one first; both together might not fit.
+        self.table = Table::new(1);
+        self.table = Table::new(megabytes);
     }
 
     /// Forgets everything learnt so far, for a new and unrelated game.
     pub fn clear(&mut self) {
-        self.table = Table::new(self.table.megabytes());
+        self.replace_table(self.table.megabytes());
         for thread in &mut self.threads {
             thread.history.clear();
         }
@@ -273,6 +280,7 @@ impl Engine {
             nodes: limits.nodes,
             soft_nodes: limits.soft_nodes,
             multipv: limits.multipv,
+            list: true,
             only: limits.only.clone(),
         }
     }
@@ -410,8 +418,14 @@ impl Engine {
         let (depth, moves) = &results[choice];
         let nodes = shared.total_nodes();
         let time = job.start.elapsed();
+        let best = moves[0].mv;
         // The last iteration may have been interrupted after improving a line.
-        let lines = lines(moves, multipv, *depth);
+        let mut lines = lines(moves, multipv, *depth);
+        if job.list && multipv > 1 {
+            // Then the list stays as it was, unless there is a new best move.
+            let unchanged = last_lines.first().is_some_and(|line| line.mv == best);
+            lines = if unchanged { last_lines.clone() } else { in_order(lines) };
+        }
         report(&Info {
             depth: *depth,
             seldepth: lines.first().map_or(0, |l| l.seldepth),
@@ -422,8 +436,7 @@ impl Engine {
             sacrifice: None,
             new_lines: choice != 0 || lines != last_lines,
         });
-        let best = Some(moves[0].mv);
-        SearchResult { best, lines, depth: *depth, nodes, time, sacrifice: None }
+        SearchResult { best: Some(best), lines, depth: *depth, nodes, time, sacrifice: None }
     }
 
     pub(crate) fn static_evaluation(&mut self, pos: &Position) -> i32 {

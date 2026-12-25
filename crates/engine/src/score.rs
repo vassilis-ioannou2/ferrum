@@ -1,6 +1,7 @@
 //! Search values and their public representation.
 
 use crate::nnue::SCALE;
+use std::cmp::Ordering;
 use std::fmt;
 
 /// Deepest distance from the root that can be searched.
@@ -73,6 +74,25 @@ impl Score {
     }
 }
 
+/// From the worst to the best.
+impl Ord for Score {
+    fn cmp(&self, other: &Score) -> Ordering {
+        // Mate as soon as possible, or being mated as late as possible.
+        let rank = |score: &Score| match *score {
+            Score::Mate(n) if n > 0 => (1, -n),
+            Score::Cp(cp) => (0, cp),
+            Score::Mate(n) => (-1, -n),
+        };
+        rank(self).cmp(&rank(other))
+    }
+}
+
+impl PartialOrd for Score {
+    fn partial_cmp(&self, other: &Score) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// UCI notation, e.g. `cp 34` or `mate -3`.
 impl fmt::Display for Score {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -96,5 +116,15 @@ mod tests {
         assert_eq!(Score::from_internal(-150), Score::Cp(-150));
         assert_eq!(Score::from_internal(-1), Score::Cp(0));
         assert_eq!(Score::Mate(2).flipped(), Score::Mate(-2));
+    }
+
+    #[test]
+    fn scores_have_an_order() {
+        use Score::{Cp, Mate};
+        let scores = [Mate(0), Mate(-1), Mate(-7), Cp(-900), Cp(0), Cp(12), Mate(7), Mate(1)];
+        assert!(scores.is_sorted());
+        // The internal values have the same one.
+        let values = [mated_in(0), mated_in(2), -EVAL_LIMIT, 0, EVAL_LIMIT, mate_in(3), mate_in(1)];
+        assert!(values.is_sorted() && values.map(Score::from_internal).is_sorted());
     }
 }

@@ -5,6 +5,7 @@ use crate::START_FEN;
 use crate::game::{Game, NodeId, NodeKind};
 use crate::setup::Setup;
 use crate::types::Color;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 /// Deeper nesting than this only occurs in broken or malicious files.
@@ -70,7 +71,7 @@ impl RawGame<'_> {
             .filter(|(k, _)| !["FEN", "SetUp", "Result"].iter().any(|t| k.eq_ignore_ascii_case(t)))
             .cloned()
             .collect();
-        if let Some(result) = self.tag("Result").filter(|r| is_result(r)) {
+        if let Some(result) = self.tag("Result").and_then(result) {
             game.result = result.into();
         }
         let error = parse_movetext(&mut game, self.movetext).err();
@@ -78,8 +79,23 @@ impl RawGame<'_> {
     }
 }
 
-fn is_result(token: &str) -> bool {
-    matches!(token, "1-0" | "0-1" | "1/2-1/2" | "*")
+/// Web pages and books like to put other dashes in the place of a hyphen.
+pub(crate) fn with_hyphens(text: &str) -> Cow<'_, str> {
+    match text.is_ascii() {
+        true => text.into(),
+        false => text.replace(['‐', '‑', '–', '—', '−'], "-").into(),
+    }
+}
+
+/// Recognises the result of a game and returns its usual spelling.
+fn result(token: &str) -> Option<&'static str> {
+    Some(match &*with_hyphens(token) {
+        "1-0" => "1-0",
+        "0-1" => "0-1",
+        "1/2-1/2" | "1/2" | "½-½" | "½" => "1/2-1/2",
+        "*" => "*",
+        _ => return None,
+    })
 }
 
 /// Splits a PGN file into its games. Never fails: text that is not PGN simply
@@ -167,7 +183,7 @@ fn movetext_end(text: &str) -> usize {
                 let len = text[i..]
                     .find(|c: char| c.is_whitespace() || "(){};[".contains(c))
                     .unwrap_or(text.len() - i);
-                if is_result(&text[i..i + len]) {
+                if result(&text[i..i + len]).is_some() {
                     return i + len;
                 }
                 // Do not find a result in the tail of some longer token.
@@ -186,19 +202,20 @@ fn movetext_end(text: &str) -> usize {
 fn parse_movetext(game: &mut Game, text: &str) -> Result<(), String> {
     let mut current = Game::ROOT;
     let mut stack: Vec<NodeId> = Vec::new();
+    // What is said about a variation before its first move, while waiting for that.
+    let mut introduction: Option<String> = None;
     let mut rest = text;
     loop {
         rest = rest.trim_start();
         let Some(first) = rest.chars().next() else { break };
         match first {
-            '{' => {
-                let (comment, after) = rest[1..].split_once('}').unwrap_or((&rest[1..], ""));
-                add_comment(game, current, comment);
-                rest = after;
-            }
-            ';' => {
-                let (comment, after) = rest[1..].split_once('\n').unwrap_or((&rest[1..], ""));
-                add_comment(game, current, comment);
+            '{' | ';' => {
+                let end = if first == '{' { '}' } else { '\n' };
+                let (comment, after) = rest[1..].split_once(end).unwrap_or((&rest[1..], ""));
+                match &mut introduction {
+                    Some(text) => *text += &format!(" {comment}"),
+                    None => add_comment(game, current, comment),
+                }
                 rest = after;
             }
             '(' => {
@@ -208,25 +225,34 @@ fn parse_movetext(game: &mut Game, text: &str) -> Result<(), String> {
                 }
                 stack.push(current);
                 current = parent;
+                introduction = Some(String::new());
                 rest = &rest[1..];
             }
             ')' => {
                 current = stack.pop().ok_or("There is a ')' without a matching '('.")?;
+                introduction = None;
                 rest = &rest[1..];
             }
             _ => {
-                let len = rest
-                    .find(|c: char| c.is_whitespace() || "(){};".contains(c))
-                    .unwrap_or(rest.len());
+                // A glyph such as `$1` can follow a move without a space.
+                let ends = |c: char| c.is_whitespace() || "(){};$".contains(c);
+                let first = first.len_utf8();
+                let len = rest[first..].find(ends).map_or(rest.len(), |i| first + i);
                 let (token, after) = rest.split_at(len);
                 rest = after;
-                if stack.is_empty() && is_result(token) {
-                    game.result = token.into();
-                    break;
+                match result(token) {
+                    Some(result) if stack.is_empty() => {
+                        game.result = result.into();
+                        break;
+                    }
+                    Some(_) => continue,
+                    None => {}
                 }
-                if !is_result(token) {
-                    current = parse_token(game, current, token)?;
+                let next = parse_token(game, current, token)?;
+                if next != current {
+                    add_comment(game, next, &introduction.take().unwrap_or_default());
                 }
+                current = next;
             }
         }
     }
@@ -245,6 +271,7 @@ fn add_comment(game: &mut Game, at: NodeId, comment: &str) {
 }
 
 fn parse_token(game: &mut Game, at: NodeId, token: &str) -> Result<NodeId, String> {
+    let token = &*with_hyphens(token);
     // Strip move numbers, which may be glued to the move: "12.e4", "12...".
     let digits = token.len() - token.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let unnumbered = match token[digits..].chars().next() {
@@ -348,7 +375,7 @@ pub fn nag_symbol(nag: u8) -> Option<&'static str> {
 
 /// Writes the part of the game that starts at a root or edit node. Boards that
 /// were edited further on cannot be expressed in the same PGN game and are left
-/// out; see [`write_all`].
+/// out.
 pub fn write(game: &Game, start: NodeId) -> String {
     let start_node = game.node(start);
     let end = line_end_within_segment(game, start);
@@ -401,18 +428,6 @@ pub fn write(game: &Game, start: NodeId) -> String {
     }
     out.push('\n');
     out
-}
-
-/// Writes every segment of the game as a PGN game of its own, so that nothing
-/// is lost when the board was edited along the way.
-pub fn write_all(game: &Game) -> String {
-    let segments: Vec<String> = game
-        .reachable()
-        .into_iter()
-        .filter(|id| game.node(*id).starts_segment())
-        .map(|id| write(game, id))
-        .collect();
-    segments.join("\n")
 }
 
 /// Continuations that belong to the same PGN game.
@@ -510,7 +525,7 @@ mod tests {
         assert_eq!(game.tag("White"), Some("Morphy, Paul"));
         assert_eq!(game.result, "1-0");
         let end = game.line_end(Game::ROOT);
-        assert_eq!(game.ply(end), 33);
+        assert_eq!(game.path(end).len(), 1 + 33);
         assert_eq!(
             game.node(end).setup.to_fen(),
             "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b k - 1 17"
@@ -548,6 +563,40 @@ mod tests {
         );
         let again = parse_one(&written);
         assert_eq!(write(&again.game, Game::ROOT), written);
+    }
+
+    #[test]
+    fn what_introduces_a_variation_stays_there() {
+        let text = "1. e4 {Yes.} e5 ({Or this:} {the} 1... c5 {Sicilian}) ({nothing}) 2. Nf3 *";
+        let parsed = parse_one(text);
+        assert_eq!(parsed.error, None);
+        let written = write(&parsed.game, Game::ROOT).replace('\n', " ");
+        let expected = "1. e4 {Yes.} 1... e5 (1... c5 {Or this: the Sicilian}) 2. Nf3 *";
+        assert!(written.ends_with(&format!("{expected} ")), "{written}");
+    }
+
+    #[test]
+    fn unusual_spellings_are_understood() {
+        let parsed = parse_one("1.e4$1 e5$2$10 2.Nf3 $14 0-0-0?");
+        assert_eq!(mainline(&parsed.game), "e4 e5 Nf3");
+        let e4 = parsed.game.next(Game::ROOT).unwrap();
+        let e5 = parsed.game.next(e4).unwrap();
+        assert_eq!(
+            (&parsed.game.node(e4).nags[..], &parsed.game.node(e5).nags[..]),
+            (&[1][..], &[2, 10][..])
+        );
+        let parsed = parse_one("1. e2–e4 e5 2. Nf3 Nf6 3. Bc4 Bc5 4. 0–0 O—O 0–1");
+        assert_eq!(
+            (mainline(&parsed.game).as_str(), parsed.error),
+            ("e4 e5 Nf3 Nf6 Bc4 Bc5 O-O O-O", None)
+        );
+        assert_eq!(parsed.game.result, "0-1");
+        for draw in ["1/2", "½-½", "½–½", "½", "1/2-1/2", "1/2–1/2"] {
+            let parsed = parse_one(&format!("[Result \"{draw}\"]\n\n1. e4 e5 {draw}"));
+            assert_eq!((parsed.error, parsed.game.result.as_str()), (None, "1/2-1/2"), "{draw}");
+            let games = format!("1. e4 {draw}\n\n[White \"A\"]\n\n1. d4 {draw}\n");
+            assert_eq!(split(&games).len(), 2, "{draw}");
+        }
     }
 
     #[test]
@@ -618,7 +667,7 @@ mod tests {
     #[test]
     fn tags_with_quotes_round_trip() {
         let mut game = Game::default();
-        game.set_tag("Event", "The \"Big\" \\ one");
+        game.tags.push(("Event".into(), "The \"Big\" \\ one".into()));
         let text = write(&game, Game::ROOT);
         assert_eq!(parse_one(&text).game.tag("Event"), Some("The \"Big\" \\ one"));
     }
@@ -637,16 +686,13 @@ mod tests {
     }
 
     #[test]
-    fn edited_boards_are_written_as_extra_games() {
+    fn an_edited_board_is_a_game_of_its_own() {
         let mut game = parse_one("1. e4 e5 *").game;
         let e4 = game.next(Game::ROOT).unwrap();
         let edit = game.add_edit(e4, Setup::from_fen("8/8/8/8/8/8/8/K6k w - - 0 1").unwrap());
         let mv = game.position(edit).unwrap().parse_san("Kb1").unwrap();
         game.add_move(edit, mv).unwrap();
         assert!(!write(&game, Game::ROOT).contains("Kb1"));
-        let all = write_all(&game);
-        let games = split(&all);
-        assert_eq!(games.len(), 2);
-        assert_eq!(mainline(&games[1].parse().unwrap().game), "Kb1");
+        assert_eq!(mainline(&parse_one(&write(&game, edit)).game), "Kb1");
     }
 }

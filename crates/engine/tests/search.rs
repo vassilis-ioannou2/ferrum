@@ -1,6 +1,6 @@
 //! Checks that what the search claims is true.
 
-use ferrum_core::{Color, Move, Position};
+use ferrum_core::{Color, Move, Position, START_FEN};
 use ferrum_engine::{Clock, Engine, Limits, Score, SearchResult, uci::with_large_stack};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -221,10 +221,6 @@ fn dead_positions_are_draws() {
 
 #[test]
 fn several_lines_are_distinct_and_sorted() {
-    let value = |score| match score {
-        Score::Cp(cp) => f64::from(cp),
-        Score::Mate(n) => f64::from(n.signum()) * 1e6 - f64::from(n),
-    };
     let start = pos("r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10");
     for multipv in [1, 3, 5] {
         let result = search(&start, &[], &Limits { multipv, ..depth(8) });
@@ -233,12 +229,41 @@ fn several_lines_are_distinct_and_sorted() {
         for (i, line) in result.lines.iter().enumerate() {
             assert_eq!(line.pv[0], line.mv);
             assert!(result.lines[..i].iter().all(|other| other.mv != line.mv));
-            assert!(i == 0 || value(result.lines[i - 1].score) >= value(line.score));
+            assert!(i == 0 || result.lines[i - 1].score >= line.score);
         }
     }
     // Asking for more lines than there are moves is fine.
     let few = pos("7k/8/8/8/8/8/r7/7K w - - 0 1");
     assert_eq!(search(&few, &[], &Limits { multipv: 5, ..depth(5) }).lines.len(), 1);
+}
+
+/// Whenever somebody looks, the best move is first and none of the others looks better,
+/// even in the middle of an iteration.
+#[test]
+fn a_list_of_lines_is_always_in_order() {
+    let middle = "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10";
+    let checks = [START_FEN, middle, "8/5pk1/3p2p1/3P3p/2r4P/6P1/5PK1/R7 w - - 0 40"].map(|fen| {
+        std::thread::spawn(move || {
+            with_large_stack(move || {
+                let (pos, never) = (pos(fen), AtomicBool::new(false));
+                let mut engine = Engine::new(1, 16);
+                // At first many short searches, which end anywhere, then a long one.
+                for nodes in (1000..60_000).step_by(1700).chain([1_500_000]) {
+                    engine.clear();
+                    let mut last = Vec::new();
+                    let limits = Limits { nodes: Some(nodes), multipv: 4, ..Limits::default() };
+                    let result = engine.search(&pos, &[], &limits, &never, &mut |info| {
+                        assert!(info.lines.is_sorted_by(|a, b| a.score >= b.score), "{info:?}");
+                        assert!(info.lines.is_empty() || info.lines.len() == 4);
+                        last = info.lines.to_vec();
+                    });
+                    assert_eq!(result.lines, last);
+                    assert_eq!(result.best, last.first().map(|line| line.mv));
+                }
+            });
+        })
+    });
+    assert!(checks.into_iter().all(|check| check.join().is_ok()));
 }
 
 #[test]

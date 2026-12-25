@@ -4,7 +4,9 @@ use crate::review::Judgement;
 use crate::session::Session;
 use crate::theme;
 use crate::widgets::dim;
-use eframe::egui::{self, Align, Button, Color32, CornerRadius, Response, RichText, Ui, vec2};
+use eframe::egui::{
+    self, Align, Align2, Button, Color32, CornerRadius, Response, RichText, Sense, Ui, vec2,
+};
 use egui_phosphor::regular as icons;
 use ferrum_core::{Color, Game, NodeId, NodeKind, Setup, pgn};
 use std::collections::HashMap;
@@ -29,6 +31,19 @@ pub fn title(game: &Game) -> Option<String> {
         text.push_str(&format!(", {year}"));
     }
     Some(text)
+}
+
+/// What people want to read of a comment. Chess sites also write notes for programs
+/// into it, such as the time that was left: `[%clk 0:09:58]`.
+fn readable(comment: &str) -> String {
+    let mut text = String::new();
+    let mut rest = comment;
+    while let Some((before, note)) = rest.split_once("[%") {
+        text.push_str(before);
+        rest = note.split_once(']').map_or("", |(_, after)| after);
+    }
+    text.push_str(rest);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub struct MoveList<'a> {
@@ -69,6 +84,7 @@ impl<'a> MoveList<'a> {
         } else if self.follow && self.session.current() == Game::ROOT {
             ui.scroll_to_cursor(Some(Align::Min));
         }
+        self.comment(ui, &readable(&game.node(Game::ROOT).comment));
 
         let mut row = Row::default();
         let mut at = Game::ROOT;
@@ -77,16 +93,15 @@ impl<'a> MoveList<'a> {
             match node.kind {
                 NodeKind::Move(_) => {
                     let before = &game.node(at).setup;
-                    if before.turn == Color::White {
+                    let white = before.turn == Color::White;
+                    // Either side can move several times in a row.
+                    if white || row.black.is_some() {
                         self.flush(ui, &mut row);
-                        let number = before.fullmove_number;
-                        row = Row { number, white: Some(next), ..Row::default() };
-                    } else {
-                        if row.white.is_none() {
-                            row.number = before.fullmove_number;
-                        }
-                        row.black = Some(next);
                     }
+                    if row.white.is_none() {
+                        row.number = before.fullmove_number;
+                    }
+                    *(if white { &mut row.white } else { &mut row.black }) = Some(next);
                 }
                 NodeKind::Null => {}
                 NodeKind::Edit | NodeKind::Root => {
@@ -94,9 +109,10 @@ impl<'a> MoveList<'a> {
                     self.start_label(ui, next);
                 }
             }
-            if !node.comment.is_empty() {
+            let comment = readable(&node.comment);
+            if !comment.is_empty() {
                 self.flush(ui, &mut row);
-                self.comment(ui, &node.comment);
+                self.comment(ui, &comment);
             }
             at = next;
         }
@@ -141,11 +157,10 @@ impl<'a> MoveList<'a> {
                     Some(id) => self.move_cell(ui, id, width),
                     None if row.is_last && row.white.is_some() => {}
                     None => {
-                        ui.add_space(9.0);
-                        ui.add_sized(
-                            vec2(width - 13.0, height),
-                            egui::Label::new(dim("...")).halign(Align::Min),
-                        );
+                        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                        let at = rect.left_center() + vec2(ui.spacing().button_padding.x, 0.0);
+                        let font = theme::medium(14.0);
+                        ui.painter().text(at, Align2::LEFT_CENTER, "...", font, theme::TEXT_FAINT);
                     }
                 }
             }
@@ -222,6 +237,9 @@ impl<'a> MoveList<'a> {
     }
 
     fn comment(&self, ui: &mut Ui, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.add_space(38.0);
             ui.label(dim(text).size(12.5).italics());
@@ -247,5 +265,17 @@ mod tests {
         assert_eq!(title_of(&undated).unwrap(), "Morphy, Paul - Isouard");
         assert_eq!(title_of("[White \"Morphy\"]").unwrap(), "Morphy - ?");
         assert_eq!(title_of("[White \"?\"]\n[Black \"?\"]"), None);
+    }
+
+    #[test]
+    fn comments_are_shown_without_notes_for_programs() {
+        assert_eq!(readable("[%clk 0:03:00]"), "");
+        assert_eq!(readable("[%eval 0.25] [%clk 0:02:59]"), "");
+        assert_eq!(readable("Too [%csl Rd4] slow. [%clk 0:01:07]"), "Too slow.");
+        assert_eq!(
+            readable("Better is 5. d4 [Fischer] by 10%"),
+            "Better is 5. d4 [Fischer] by 10%"
+        );
+        assert_eq!(readable("cut off [%clk 0:0"), "cut off");
     }
 }

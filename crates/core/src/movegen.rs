@@ -4,7 +4,7 @@ use crate::attacks;
 use crate::bitboard::Bitboard;
 use crate::moves::{Move, MoveList};
 use crate::position::{Position, castling_rook};
-use crate::types::{CastlingRights, Color, Piece, PieceType, Square};
+use crate::types::{CastlingRights, Color, PieceType, Square};
 
 const PROMOTIONS: [PieceType; 4] =
     [PieceType::Queen, PieceType::Knight, PieceType::Rook, PieceType::Bishop];
@@ -260,11 +260,6 @@ impl Position {
             return false;
         }
         !self.pinned().has(from) || attacks::line(king, from).has(to)
-    }
-
-    /// The piece `color` has on `sq`, if any.
-    pub fn piece_of(&self, color: Color, sq: Square) -> Option<Piece> {
-        self.piece_at(sq).filter(|p| p.color() == color)
     }
 }
 

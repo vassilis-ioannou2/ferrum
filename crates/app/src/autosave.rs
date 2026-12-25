@@ -158,7 +158,7 @@ impl Autosave {
         session.resume(game, current);
         if let Some(setup) = self.editor.as_ref().and_then(|fen| Setup::from_fen(fen).ok()) {
             session.begin_edit();
-            session.edit(|board| *board = setup);
+            session.edit_all(setup);
         }
         true
     }

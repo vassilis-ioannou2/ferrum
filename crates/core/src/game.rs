@@ -8,6 +8,7 @@ use crate::moves::Move;
 use crate::position::{DrawReason, Outcome, Position};
 use crate::setup::Setup;
 use crate::types::Color;
+use std::sync::Arc;
 
 /// Index of a node within its [`Game`]. The default is the root.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
@@ -74,14 +75,15 @@ impl Node {
     }
 }
 
-/// A tree of moves with headers.
+/// A tree of moves with headers. Copies share everything they have in common, so
+/// that remembering earlier states takes hardly any memory.
 #[derive(Clone, Debug)]
 pub struct Game {
     /// PGN headers in order, without `FEN` and `SetUp`.
     pub tags: Vec<(String, String)>,
     /// Result token from a loaded game, `*` when open.
     pub result: String,
-    nodes: Vec<Node>,
+    nodes: Vec<Arc<Node>>,
 }
 
 impl Default for Game {
@@ -97,7 +99,7 @@ impl Game {
         Game {
             tags: Vec::new(),
             result: "*".into(),
-            nodes: vec![Node::new(NodeKind::Root, None, String::new(), setup)],
+            nodes: vec![Arc::new(Node::new(NodeKind::Root, None, String::new(), setup))],
         }
     }
 
@@ -108,7 +110,7 @@ impl Game {
 
     #[inline]
     pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
-        &mut self.nodes[id.0 as usize]
+        Arc::make_mut(&mut self.nodes[id.0 as usize])
     }
 
     /// The position at a node, or an explanation why there is none.
@@ -118,13 +120,6 @@ impl Game {
 
     pub fn tag(&self, name: &str) -> Option<&str> {
         self.tags.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
-    }
-
-    pub fn set_tag(&mut self, name: &str, value: &str) {
-        match self.tags.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            Some(tag) => tag.1 = value.into(),
-            None => self.tags.push((name.into(), value.into())),
-        }
     }
 
     /// `true` when nothing has been played or edited yet.
@@ -137,7 +132,7 @@ impl Game {
         if let Some(parent) = node.parent {
             self.node_mut(parent).children.push(id);
         }
-        self.nodes.push(node);
+        self.nodes.push(Arc::new(node));
         id
     }
 
@@ -267,11 +262,6 @@ impl Game {
         out
     }
 
-    /// Number of moves (not passes or edits) from the root to `id`.
-    pub fn ply(&self, id: NodeId) -> usize {
-        self.path(id).iter().filter(|id| self.node(**id).played().is_some()).count()
-    }
-
     // ----- editing the tree ------------------------------------------------
 
     /// Detaches a node and everything after it. Returns its former parent.
@@ -292,11 +282,24 @@ impl Game {
     }
 
     /// Drops everything that branches off from the line through `id`. What remains is
-    /// one straight line, which goes on after `id` with the first continuations.
-    pub fn keep_only_line(&mut self, id: NodeId) {
-        for pair in self.path(self.line_end(id)).windows(2) {
-            self.node_mut(pair[0]).children = vec![pair[1]];
+    /// one straight line, which goes on after `id` with the first continuations. Its
+    /// nodes are numbered from the beginning, so this returns the new name of `id`.
+    #[must_use]
+    pub fn keep_only_line(&mut self, id: NodeId) -> NodeId {
+        let line = self.path(self.line_end(id));
+        let name = |index: usize| NodeId(index as u32);
+        let here = line.iter().position(|node| *node == id).map_or(Self::ROOT, name);
+        self.nodes = line.iter().map(|id| self.nodes[id.0 as usize].clone()).collect();
+        for (index, node) in self.nodes.iter_mut().enumerate() {
+            let parent = index.checked_sub(1).map(name);
+            let children = if index + 1 < line.len() { vec![name(index + 1)] } else { Vec::new() };
+            // What stays as it is can still be shared.
+            if node.parent != parent || node.children != children {
+                let node = Arc::make_mut(node);
+                (node.parent, node.children) = (parent, children);
+            }
         }
+        here
     }
 
     // ----- repetition and results ------------------------------------------
@@ -366,13 +369,28 @@ mod tests {
         assert_eq!(game.line_end(Game::ROOT), main);
         assert_eq!(game.node(after_e4).children.len(), 2);
 
-        game.keep_only_line(game.parent(side).unwrap());
-        assert_eq!(game.line_end(Game::ROOT), side);
-        assert_eq!(game.reachable().len(), 4);
+        let c5 = game.keep_only_line(game.parent(side).unwrap());
+        assert_eq!(game.node(c5).san, "c5");
+        let side = game.line_end(Game::ROOT);
+        assert_eq!(game.path(side), (0..4).map(NodeId).collect::<Vec<_>>());
+        assert_eq!(game.nodes.len(), 4, "nothing is left of the other line");
+        assert_eq!(game.next(c5), Some(side));
 
         let parent = game.remove(side).unwrap();
         assert_eq!(game.node(parent).san, "c5");
         assert_eq!(game.line_end(Game::ROOT), parent);
+    }
+
+    #[test]
+    fn copies_share_what_they_have_in_common() {
+        let mut game = Game::default();
+        let end = play(&mut game, Game::ROOT, "e4 e5 Nf3 Nc6");
+        let earlier = game.clone();
+        let _ = game.keep_only_line(end);
+        play(&mut game, end, "Bb5");
+        let shared = earlier.nodes.iter().zip(&game.nodes).filter(|(a, b)| Arc::ptr_eq(a, b));
+        assert_eq!(shared.count(), 4, "only the last one has a new continuation");
+        assert_eq!(earlier.line_end(Game::ROOT), end);
     }
 
     #[test]

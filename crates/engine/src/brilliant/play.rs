@@ -354,7 +354,7 @@ impl Play<'_> {
     /// A normal search that ends when this share of the whole is used up.
     fn until(&self, share: f64) -> Job {
         let part = |nodes: u64| ((nodes as f64 * share) as u64).saturating_sub(self.nodes).max(1);
-        let mut job = self.whole.clone();
+        let mut job = Job { list: false, ..self.whole.clone() };
         job.nodes = job.nodes.map(part);
         job.soft_nodes = job.soft_nodes.map(part);
         job.budget.soft = None;

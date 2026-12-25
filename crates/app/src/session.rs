@@ -150,12 +150,14 @@ impl Session {
             return false;
         };
         // Playing the move that comes next anyway is navigation, not a change.
-        if self.game.reachable().len() != nodes_before {
+        if self.game.reachable().len() == nodes_before {
+            self.show(node);
+        } else {
             self.push_undo(snapshot);
-            self.game.keep_only_line(node);
+            let node = self.game.keep_only_line(node);
             self.game.result = "*".into();
+            self.show(node);
         }
-        self.show(node);
         true
     }
 
@@ -167,9 +169,10 @@ impl Session {
     }
 
     /// Marks a move as brilliant, unless somebody has judged it already.
-    pub fn praise(&mut self, node: NodeId) {
-        if !has_verdict(self.game.node(node)) {
-            self.game.node_mut(node).nags.push(pgn::BRILLIANT);
+    pub fn praise(&mut self, id: NodeId) {
+        let node = self.game.node(id);
+        if node.played().is_some() && !has_verdict(node) {
+            self.game.node_mut(id).nags.push(pgn::BRILLIANT);
             self.edit_count += 1;
         }
     }
@@ -307,6 +310,7 @@ impl Session {
     fn without_last_move(&self) -> Option<Snapshot> {
         let mut game = self.game.clone();
         let current = game.remove_with_pass(game.line_end(Game::ROOT))?;
+        game.result = "*".into();
         Some(Snapshot { game, current })
     }
 
@@ -338,8 +342,10 @@ impl Session {
 
     // ----- changing the game -----------------------------------------------
 
-    /// Replaces everything with another game. Can be undone.
+    /// Replaces everything with another game. Can be undone, and so can what was
+    /// changed in the editor until then.
     pub fn load(&mut self, game: Game, show: NodeId) {
+        self.finish_edit();
         let snapshot = self.snapshot();
         self.push_undo(snapshot);
         self.resume(game, show);
@@ -348,7 +354,7 @@ impl Session {
     /// Continues with a game from an earlier run of the application. Of a game with
     /// variations, only the line with the position on display is kept.
     pub fn resume(&mut self, mut game: Game, show: NodeId) {
-        game.keep_only_line(show);
+        let show = game.keep_only_line(show);
         self.game = game;
         self.go_to(show);
     }
@@ -368,6 +374,7 @@ impl Session {
         let snapshot = self.snapshot();
         let was_inside = self.game.is_ancestor(node, self.current);
         let Some(parent) = self.game.remove_with_pass(node) else { return };
+        self.game.result = "*".into();
         self.push_undo(snapshot);
         if was_inside {
             self.go_to(parent);
@@ -387,16 +394,32 @@ impl Session {
         }
     }
 
-    /// Applies a change to the working copy. No chess rules are enforced.
-    pub fn edit(&mut self, change: impl FnOnce(&mut Setup)) {
+    /// Replaces the working copy.
+    pub fn edit_all(&mut self, setup: Setup) {
         let Some(editor) = &mut self.editor else { return };
-        let before = editor.setup.clone();
-        change(&mut editor.setup);
-        if editor.setup != before {
-            editor.undo.push(before);
+        if editor.setup != setup {
+            editor.undo.push(std::mem::replace(&mut editor.setup, setup));
             editor.redo.clear();
             self.revision += 1;
         }
+    }
+
+    /// Applies a change by hand to the working copy. No chess rules are enforced.
+    pub fn edit(&mut self, change: impl FnOnce(&mut Setup)) {
+        let Some(editor) = &self.editor else { return };
+        let mut setup = editor.setup.clone();
+        change(&mut setup);
+        if setup == editor.setup {
+            return;
+        }
+        // Nobody knows how long ago the last capture was on such a board, unless it is
+        // the same as in the beginning.
+        let original = &self.game.node(self.current).setup;
+        setup.halfmove_clock = original.halfmove_clock;
+        if setup != *original {
+            setup.halfmove_clock = 0;
+        }
+        self.edit_all(setup);
     }
 
     pub fn edit_place(&mut self, sq: Square, piece: Option<Piece>) {
@@ -414,11 +437,11 @@ impl Session {
     }
 
     pub fn edit_clear(&mut self) {
-        self.edit(|setup| *setup = Setup::empty());
+        self.edit_all(Setup::empty());
     }
 
     pub fn edit_reset(&mut self) {
-        self.edit(|setup| *setup = Setup::standard());
+        self.edit_all(Setup::standard());
     }
 
     pub fn edit_castling(&mut self, right: CastlingRights, on: bool) {
@@ -435,13 +458,11 @@ impl Session {
             return;
         }
         let snapshot = self.snapshot();
-        let mut setup = editor.setup;
-        setup.halfmove_clock = 0;
         if node.starts_segment() && node.children.is_empty() {
-            self.game.replace_setup(self.current, setup);
+            self.game.replace_setup(self.current, editor.setup);
         } else {
-            self.current = self.game.add_edit(self.current, setup);
-            self.game.keep_only_line(self.current);
+            let edited = self.game.add_edit(self.current, editor.setup);
+            self.current = self.game.keep_only_line(edited);
         }
         self.game.result = "*".into();
         self.push_undo(snapshot);
@@ -727,10 +748,99 @@ mod tests {
     }
 
     #[test]
+    fn a_shortened_game_has_no_result_any_more() {
+        let load = || {
+            let game = pgn::split("1. e4 e5 2. Nf3 1-0")[0].parse().unwrap().game;
+            let mut s = Session::default();
+            s.resume(game.clone(), game.line_end(Game::ROOT));
+            assert_eq!(s.game().result, "1-0");
+            s
+        };
+        let mut s = load();
+        s.delete_from(s.current());
+        assert_eq!(s.game().result, "*");
+        s.undo();
+        assert_eq!(s.game().result, "1-0");
+        let mut s = load();
+        s.undo();
+        assert_eq!(s.game().result, "*");
+        s.redo();
+        assert_eq!(s.game().result, "1-0");
+    }
+
+    #[test]
+    fn a_position_typed_as_fen_keeps_its_counters() {
+        let mut s = Session::default();
+        s.begin_edit();
+        let typed = Setup::from_fen("7k/8/8/8/8/8/R7/K7 w - - 57 80").unwrap();
+        s.edit_all(typed.clone());
+        s.finish_edit();
+        assert_eq!(s.setup(), &typed);
+        // Whoever moves a piece away and back has changed nothing.
+        let changes = s.edit_count;
+        s.begin_edit();
+        s.edit_move(sq("a2"), sq("h2"));
+        assert_eq!(s.setup().to_fen(), "7k/8/8/8/8/8/7R/K7 w - - 0 80");
+        s.edit_move(sq("h2"), sq("a2"));
+        s.finish_edit();
+        assert_eq!((s.setup(), s.edit_count), (&typed, changes));
+        // After a change by hand, nobody knows how long ago the last capture was.
+        s.begin_edit();
+        s.edit_place(sq("b2"), Some(Piece::WhiteRook));
+        s.finish_edit();
+        assert_eq!(s.setup().to_fen(), "7k/8/8/8/8/8/RR6/K7 w - - 0 80");
+    }
+
+    #[test]
+    fn loading_a_game_does_not_drop_the_edited_board() {
+        let mut s = Session::default();
+        play(&mut s, "e2e4");
+        s.begin_edit();
+        s.edit_place(sq("e4"), Some(Piece::WhiteQueen));
+        s.new_game();
+        assert!(!s.is_editing());
+        assert_eq!(s.setup(), &Setup::standard());
+        s.undo();
+        assert_eq!(s.setup().get(sq("e4")), Some(Piece::WhiteQueen));
+        s.undo();
+        assert_eq!(s.setup().get(sq("e4")), Some(Piece::WhitePawn));
+        assert_eq!(line(&s), "e4");
+    }
+
+    #[test]
+    fn a_long_session_needs_little_memory() {
+        // A game with many side lines, of which only one is of interest.
+        let side_lines = "(1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7) ".repeat(50);
+        let text = format!("1. e4 {side_lines} 1... e5 2. Nf3 Nc6 *");
+        let game = pgn::split(&text)[0].parse().unwrap().game;
+        let mut s = Session::default();
+        s.resume(game.clone(), game.line_end(Game::ROOT));
+        for _ in 0..3 {
+            play(&mut s, "f1b5 a7a6");
+            s.previous();
+            play(&mut s, "g8f6");
+            s.previous();
+            s.previous();
+        }
+        s.last();
+        // The nodes of one straight line have the first numbers. Nothing else is there.
+        let path = s.game().path(s.current());
+        assert_eq!(path, s.game().reachable());
+        assert_eq!(format!("{:?}", path.last().unwrap()), "NodeId(6)");
+    }
+
+    #[test]
+    fn only_moves_can_be_brilliant() {
+        let mut s = Session::default();
+        s.praise(Game::ROOT);
+        assert!(s.game().node(Game::ROOT).nags.is_empty());
+    }
+
+    #[test]
     fn check_highlight_works_on_illegal_boards() {
         let mut s = Session::default();
         s.begin_edit();
-        s.edit(|b| *b = Setup::from_fen("4k3/8/8/8/8/8/8/K3R2K w - - 0 1").unwrap());
+        s.edit_all(Setup::from_fen("4k3/8/8/8/8/8/8/K3R2K w - - 0 1").unwrap());
         assert_eq!(s.kings_in_check(), [sq("e8")]);
     }
 }

@@ -95,11 +95,8 @@ fn graph(ui: &mut Ui, summary: &Summary, session: &Session, size: Vec2) -> Optio
         }
     }
 
-    let pointed_at = response.hover_pos().map(|pos| {
-        let step = (pos.x - rect.left()) / rect.width() * steps as f32;
-        line[(step.round().max(0.0) as usize).min(line.len() - 1)].0
-    });
-    let node = pointed_at?;
+    let step = (response.hover_pos()?.x - rect.left()) / rect.width() * steps as f32;
+    let (node, _) = *line.get(step.round() as usize).or(line.last())?;
     let text = describe(session, node, summary);
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(text);
     response.clicked().then_some(node)
@@ -158,12 +155,16 @@ fn comment(
     let Some((id, judgement)) = about.and_then(|id| Some((id, summary.judgements.get(&id)?)))
     else {
         let text = match summary.waiting {
-            _ if game.is_blank() => "Judges every move as soon as it is played".into(),
-            0 => String::new(),
+            _ if about.is_none() && session.is_at_end() => {
+                "Judges every move as soon as it is played".into()
+            }
+            0 if about.is_none() => "Go through the moves to see how good they were".into(),
+            0 => "There is nothing to say about this move".into(),
             1 | 2 => "Looking at this move".into(),
             n => format!("Looking at the game, {n} positions left"),
         };
-        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
         ui.painter().rect_filled(rect, CornerRadius::same(7), theme::CARD);
         let at = rect.left_center() + vec2(12.0, 0.0);
         let font = theme::regular(13.0);

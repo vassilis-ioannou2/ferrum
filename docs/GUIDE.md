@@ -123,7 +123,7 @@ middle of a game:
   empties a square.
 - Clear the board or go back to the starting position.
 - Choose the side to move, castling rights and the en passant square.
-- Type or paste a position as FEN and press Enter.
+- Type or paste a position as FEN.
 - *Undo* at the top takes back the last step, and *Discard changes* all of them.
 
 Every arrangement is allowed, however strange. If the engine cannot analyse it, the
@@ -142,8 +142,9 @@ whole games as text called PGN.
   one from a list. Of a game with variations only the main line is kept. If a game
   contains a mistake, everything before it is loaded and the mistake is explained.
 
-A PGN or FEN file can be dropped onto the window. If Ferrum is installed, you
-can also open a PGN file with it from the file manager.
+If Ferrum is installed, you can also open a PGN file with it from the file manager. On
+Windows, and on Linux with X11, a PGN or FEN file can be dropped onto the window. With
+Wayland, which most Linux desktops use today, that does not work yet.
 
 There is no need to save your game: it is back when you start Ferrum the next
 time, as is the size of the window. To keep a game for good, copy its PGN into a
@@ -189,7 +190,7 @@ Settings and the last game are stored here:
 | Up, Down or Home, End | First, last position |
 | Space | Play the best move |
 | A | Start or stop the analysis |
-| E | Edit the board |
+| E | Edit the board, and again when done |
 | F | Flip the board |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+C | Copy the position as FEN |

@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "ferrum"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "directories",
  "eframe",
@@ -1177,11 +1177,11 @@ dependencies = [
 
 [[package]]
 name = "ferrum-core"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "ferrum-engine"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ferrum-core",
  "libc",
@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "ferrum-tools"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ferrum-core",
  "ferrum-engine",

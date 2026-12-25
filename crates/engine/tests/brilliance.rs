@@ -202,6 +202,8 @@ fn analyse(
     engine.search_for_brilliance(pos, None, &[], &limits, &stop, &mut |info| {
         // However it is arranged, it stays a proper analysis.
         assert!(info.lines.is_empty() || info.lines.len() == lines);
+        let others = &info.lines[usize::from(info.sacrifice.is_some())..];
+        assert!(others.is_sorted_by(|a, b| a.score >= b.score), "{others:?}");
         for (index, line) in info.lines.iter().enumerate() {
             assert!(info.lines[..index].iter().all(|other| other.mv != line.mv));
             assert_eq!(line.pv.first(), Some(&line.mv));
@@ -256,8 +258,7 @@ fn an_analysis_without_brilliant_moves_is_a_normal_one() {
             });
             assert_eq!(result.sacrifice, None);
             assert_eq!(result.best.is_some(), !pos.legal_moves().is_empty());
-            let points: Vec<f64> = result.lines.iter().map(|l| l.score.expected_points()).collect();
-            assert!(points.is_sorted_by(|a, b| a >= b), "{points:?} in {fen}");
+            assert!(result.lines.is_sorted_by(|a, b| a.score >= b.score), "{fen}");
         }
     });
 }

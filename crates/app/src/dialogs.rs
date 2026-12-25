@@ -210,24 +210,35 @@ fn own_values(ui: &mut Ui, settings: &mut Settings, computer: Computer) {
         let range = HASH_RANGE_MB.0.ilog2()..=computer.most_hash_mb().ilog2();
         let slider = Slider::new(&mut exponent, range)
             .custom_formatter(|n, _| memory(1 << n as u32))
-            .custom_parser(|text| {
-                let number = text.trim_end_matches(|c: char| !c.is_ascii_digit());
-                Some(f64::from(number.parse::<u32>().ok()?.max(1).ilog2()))
-            });
+            .custom_parser(|text| Some(f64::from(megabytes(text)?.max(1).ilog2())));
         ui.add(slider).on_hover_text("For remembering positions that were already searched");
         settings.hash_mb = 1 << exponent;
     });
     row(ui, "Depth", CAPTION_WIDTH, |ui| {
-        let slider =
-            Slider::new(&mut settings.max_depth, 0..=MAX_DEPTH).custom_formatter(|n, _| {
-                if n == 0.0 { "No limit".into() } else { format!("{n} plies") }
-            });
+        let slider = Slider::new(&mut settings.max_depth, 0..=MAX_DEPTH)
+            .custom_formatter(|n, _| if n == 0.0 { NO_LIMIT.into() } else { format!("{n} plies") })
+            .custom_parser(|text| if text == NO_LIMIT { Some(0.0) } else { leading_number(text) });
         ui.add(slider).on_hover_text("Stop searching after so many half-moves");
     });
 }
 
+const NO_LIMIT: &str = "No limit";
+
 fn memory(megabytes: usize) -> String {
     if megabytes >= 1024 { format!("{} GB", megabytes / 1024) } else { format!("{megabytes} MB") }
+}
+
+/// Reads what [`memory`] writes, and what people type instead.
+fn megabytes(text: &str) -> Option<usize> {
+    let unit = if text.to_ascii_lowercase().contains('g') { 1024.0 } else { 1.0 };
+    Some((leading_number(text)? * unit) as usize)
+}
+
+/// The number that a text such as `12 plies` begins with.
+fn leading_number(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let end = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
+    text[..end].parse().ok()
 }
 
 /// A selectable tile with a caption. The caller paints its contents.
@@ -335,5 +346,24 @@ impl GamePicker {
             result = PickerResult::Cancelled;
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_can_be_typed_the_way_they_are_shown() {
+        for exponent in 0..16 {
+            assert_eq!(megabytes(&memory(1 << exponent)), Some(1 << exponent));
+        }
+        for (typed, expected) in [("2g", 2048), (" 512 ", 512), ("1.5 GB", 1536), ("64mb", 64)] {
+            assert_eq!(megabytes(typed), Some(expected), "{typed}");
+        }
+        assert_eq!(leading_number("15 plies"), Some(15.0));
+        for junk in ["", "GB", ".", "-5", "a lot"] {
+            assert_eq!((megabytes(junk), leading_number(junk)), (None, None), "{junk}");
+        }
     }
 }
