@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- An iron ingot with the symbol and the atomic number of iron (ferrum). -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4150"/>
+      <stop offset="1" stop-color="#14161b"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.30" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.95" stop-color="#ffffff" stop-opacity="0.22"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#ff8a45" stop-opacity="0.75"/>
+      <stop offset="0.5" stop-color="#e2692e" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#e2692e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#dfe4ec"/>
+      <stop offset="1" stop-color="#b9c1ce"/>
+    </linearGradient>
+    <linearGradient id="front" gradientUnits="userSpaceOnUse" x1="116" y1="106" x2="100" y2="183">
+      <stop offset="0" stop-color="#b4bcc9"/>
+      <stop offset="0.5" stop-color="#8d97a7"/>
+      <stop offset="0.8" stop-color="#a8745a"/>
+      <stop offset="1" stop-color="#e2692e"/>
+    </linearGradient>
+    <linearGradient id="end" gradientUnits="userSpaceOnUse" x1="202" y1="109" x2="226" y2="181">
+      <stop offset="0" stop-color="#6c7686"/>
+      <stop offset="0.55" stop-color="#545d6c"/>
+      <stop offset="1" stop-color="#b4521f"/>
+    </linearGradient>
+    <clipPath id="round"><rect x="6" y="6" width="244" height="244" rx="56"/></clipPath>
+  </defs>
+  <rect x="6" y="6" width="244" height="244" rx="56" fill="url(#tile)"/>
+  <g clip-path="url(#round)">
+    <path fill="url(#fade)" d="M-75.0 71.7L-14.1 84.0L13.0 56.3L-47.9 44.0ZM-95.5 167.0L-34.5 179.3L-7.4 151.6L-68.3 139.3ZM-41.2 111.7L19.7 124.0L46.8 96.3L-14.1 84.0ZM13.0 56.3L74.0 68.7L101.1 41.0L40.2 28.7ZM-61.7 207.0L-0.7 219.3L26.4 191.6L-34.5 179.3ZM-7.4 151.6L53.5 164.0L80.6 136.3L19.7 124.0ZM46.8 96.3L107.8 108.6L134.9 81.0L74.0 68.7ZM-27.9 246.9L33.1 259.2L60.2 231.6L-0.7 219.3ZM26.4 191.6L87.3 203.9L114.4 176.3L53.5 164.0ZM80.6 136.3L141.6 148.6L168.7 121.0L107.8 108.6ZM134.9 81.0L195.8 93.3L222.9 65.6L162.0 53.3ZM5.9 286.9L66.9 299.2L94.0 271.6L33.1 259.2ZM60.2 231.6L121.1 243.9L148.2 216.2L87.3 203.9ZM114.4 176.3L175.4 188.6L202.5 160.9L141.6 148.6ZM168.7 121.0L229.6 133.3L256.7 105.6L195.8 93.3ZM222.9 65.6L283.9 77.9L311.0 50.3L250.1 38.0ZM94.0 271.6L154.9 283.9L182.0 256.2L121.1 243.9ZM148.2 216.2L209.2 228.6L236.3 200.9L175.4 188.6ZM202.5 160.9L263.4 173.2L290.5 145.6L229.6 133.3ZM256.7 105.6L317.7 117.9L344.8 90.3L283.9 77.9ZM127.8 311.5L188.7 323.9L215.8 296.2L154.9 283.9ZM182.0 256.2L243.0 268.5L270.1 240.9L209.2 228.6ZM236.3 200.9L297.2 213.2L324.3 185.6L263.4 173.2ZM215.8 296.2L276.8 308.5L303.9 280.8L243.0 268.5ZM270.1 240.9L331.0 253.2L358.1 225.5L297.2 213.2Z"/>
+    <ellipse cx="131" cy="168" rx="126" ry="58" fill="url(#glow)"/>
+  </g>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="4"/>
+  <path fill="url(#front)" d="M16.1 164.2L199.9 201.4L189.9 120.7L42.4 90.9Z"/>
+  <path fill="url(#end)" d="M199.9 201.4L239.9 160.6L213.6 96.4L189.9 120.7Z"/>
+  <path fill="url(#top)" d="M42.4 90.9L189.9 120.7L213.6 96.4L66.1 66.6Z"/>
+  <path fill="none" stroke="#ffffff" stroke-opacity="0.75" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M42.4 90.9L189.9 120.7L213.6 96.4"/>
+  <path fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="2" stroke-linecap="round" d="M189.9 120.7L199.9 201.4"/>
+  <path fill="#ffffff" fill-opacity="0.55" transform="matrix(1.0688 0.2160 -0.1187 1.1306 64.72 166.13)" d="M5.03 0.00L5.03 -50.00L37.05 -50.00L37.05 -42.45L13.99 -42.45L13.99 -27.45L34.80 -27.45L34.80 -20.00L13.99 -20.00L13.99 0.00L5.03 0.00ZM63.11 0.77Q57.44 0.77 53.36 -1.61Q49.29 -3.99 47.09 -8.32Q44.89 -12.65 44.89 -18.52Q44.89 -24.30 47.05 -28.67Q49.22 -33.05 53.19 -35.52Q57.17 -37.99 62.54 -37.99Q67.10 -37.99 71.01 -35.99Q74.92 -33.99 77.31 -29.82Q79.69 -25.64 79.69 -19.06L79.69 -16.31L53.58 -16.31Q53.75 -11.31 56.38 -8.69Q59.02 -6.07 63.21 -6.07Q66.10 -6.07 68.16 -7.32Q70.22 -8.56 71.10 -10.94L79.12 -9.30Q77.78 -4.77 73.56 -2.00Q69.35 0.77 63.11 0.77Z M53.61 -22.25L71.20 -22.25Q70.80 -26.28 68.63 -28.71Q66.47 -31.14 62.57 -31.14Q58.58 -31.14 56.25 -28.57Q53.92 -26.01 53.61 -22.25Z"/>
+  <path fill="#1b1e25" stroke="#1b1e25" stroke-width="3" stroke-linejoin="round" transform="matrix(1.0688 0.2160 -0.1187 1.1306 64.98 163.64)" d="M5.03 0.00L5.03 -50.00L37.05 -50.00L37.05 -42.45L13.99 -42.45L13.99 -27.45L34.80 -27.45L34.80 -20.00L13.99 -20.00L13.99 0.00L5.03 0.00ZM63.11 0.77Q57.44 0.77 53.36 -1.61Q49.29 -3.99 47.09 -8.32Q44.89 -12.65 44.89 -18.52Q44.89 -24.30 47.05 -28.67Q49.22 -33.05 53.19 -35.52Q57.17 -37.99 62.54 -37.99Q67.10 -37.99 71.01 -35.99Q74.92 -33.99 77.31 -29.82Q79.69 -25.64 79.69 -19.06L79.69 -16.31L53.58 -16.31Q53.75 -11.31 56.38 -8.69Q59.02 -6.07 63.21 -6.07Q66.10 -6.07 68.16 -7.32Q70.22 -8.56 71.10 -10.94L79.12 -9.30Q77.78 -4.77 73.56 -2.00Q69.35 0.77 63.11 0.77Z M53.61 -22.25L71.20 -22.25Q70.80 -26.28 68.63 -28.71Q66.47 -31.14 62.57 -31.14Q58.58 -31.14 56.25 -28.57Q53.92 -26.01 53.61 -22.25Z"/>
+</svg>

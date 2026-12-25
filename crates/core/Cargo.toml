@@ -1,0 +1,9 @@
+[package]
+name = "ferrum-core"
+description = "Chess rules for Ferrum: positions, legal moves, FEN, SAN, PGN and game trees"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]

@@ -1,0 +1,5 @@
+# Programs built with Microsoft's compiler normally need its runtime library to
+# be installed. This makes it part of the program, so that a single file is
+# enough to run Ferrum on any Windows computer.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

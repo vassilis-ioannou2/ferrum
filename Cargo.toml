@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/engine", "crates/app", "crates/tools"]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+ferrum-core = { path = "crates/core" }
+ferrum-engine = { path = "crates/engine" }
+
+# The engine is useless without optimisation, so even dev builds optimise it.
+# Line tables are enough for backtraces and keep memory use of the build low.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+[profile.dev.package.ferrum-core]
+opt-level = 3
+[profile.dev.package.ferrum-engine]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# Used for everything that is shipped or benchmarked.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+
+# Optimised like a release, but with symbols for profilers.
+[profile.profiling]
+inherits = "release"
+strip = "none"
+debug = "line-tables-only"

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Ferrum
+GenericName=Chess Analysis
+GenericName[de]=Schachanalyse
+Comment=Analyse chess positions and games
+Comment[de]=Schachstellungen und Partien analysieren
+Exec=ferrum %f
+Icon=ferrum
+Terminal=false
+Categories=Game;BoardGame;
+MimeType=application/vnd.chess-pgn;application/x-chess-pgn;
+Keywords=chess;analysis;engine;pgn;fen;
+StartupWMClass=ferrum

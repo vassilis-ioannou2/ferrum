@@ -1,0 +1,21 @@
+[package]
+name = "ferrum-engine"
+description = "The Ferrum chess engine: search, evaluation and UCI front end"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ferrum-core.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[features]
+# Makes the search parameters adjustable at run time, for tuning.
+tune = []
+
+[[bin]]
+name = "ferrum-uci"
+path = "src/main.rs"

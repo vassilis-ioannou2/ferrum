@@ -1,0 +1,42 @@
+[package]
+name = "ferrum"
+description = "Desktop chess analysis with a built-in engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "ferrum_app"
+
+[dependencies]
+ferrum-core.workspace = true
+ferrum-engine.workspace = true
+
+directories = "6"
+egui-phosphor = "0.15"
+resvg = { version = "0.51", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dependencies.eframe]
+version = "0.38.1"
+default-features = false
+features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "wgpu", "x11"]
+
+[dependencies.rfd]
+version = "0.18"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# For the sound library, which is looked for at run time and no requirement.
+libloading = "0.8"
+# GNOME leaves it to Wayland applications to draw their title bar. This feature
+# makes winit, which eframe uses for its windows, draw one in GNOME's style.
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["eframe", "wgpu", "snapshot"] }
+png = "0.18"
