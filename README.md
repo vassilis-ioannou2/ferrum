@@ -1,47 +1,49 @@
 # Ferrum
 
-A desktop chess board with its own engine for Windows and Linux. Put any
-position on the board or play through a game, and Ferrum shows what it thinks
-of it while you move: the best move, alternatives and an evaluation.
+A chess board with a strong engine inside, for Windows and Linux. Put any position on it
+or play through a game, and Ferrum shows you the best moves while you move the pieces.
 
 ![Ferrum analysing a position](docs/images/analysis.png)
 
-The engine was written from scratch for this application, in Rust like
-everything else. Its evaluation is a neural network that learned chess only
-from games the engine played against itself. Ferrum contains no other engine and
-does not need one.
+**[Install](#install)** · **[Build it yourself](#build-it-yourself)** · **[Update](#update)** ·
+**[Uninstall](#uninstall)** · **[User guide](docs/GUIDE.md)**
 
-- **Analysis in the background** of whatever is on the board, with candidate
-  moves, expected continuations, an arrow for the best move and an evaluation bar
-- **A board editor without rules**: any number of any pieces on any squares
-- **Auto respond**: the engine plays White, Black or both by itself, for a game
-  against it or to answer somebody else's moves
-- **Game review**: every move is judged as soon as it is played, next to the one that
-  would have been best
-- **Brilliant moves**: if you like, the engine goes for sound sacrifices without
-  risking the game for them
-- **Complete game history** with undo and redo
-- **FEN and PGN** by copy and paste
-- **Sounds** for moves, captures, check and the end of the game, with a volume
-  control
+## What it can do
 
-The [user guide](docs/GUIDE.md) explains the application.
+- **Best moves**: for whatever is on the board, with an evaluation and an arrow. You decide
+  whether you see them for White, for Black or for both.
+- **Auto respond**: the engine answers by itself. Play against it, or let it play both sides.
+- **Game review**: every move is judged as soon as it is played, next to the move that would
+  have been best.
+- **Brilliant moves**: tick a box, and the engine goes for sound sacrifices.
+- **Board editor**: any pieces on any squares, as many as you like.
+- **Undo and redo** for everything. Your last game is back when you start Ferrum again.
+- **Copy and paste** positions (FEN) and whole games (PGN).
+
+The engine was written from scratch for this program. It learned chess only from games
+against itself, and there is no other engine inside. Ferrum works without the internet.
 
 ## Install
 
-You need a PC with a 64-bit Intel or AMD processor. The files are on the
-[**Releases page**](../../releases). If there is nothing on it yet, go to
-[Build it yourself](#build-it-yourself).
+You need a PC with a 64-bit Intel or AMD processor and Windows 10, Windows 11 or a Linux
+system from 2022 or later. There are two ways:
 
-### Windows 10 and 11
+| | |
+| --- | --- |
+| **Download it** (easy) | The finished program, nothing to compile. Follow the steps below. |
+| **Build it yourself** | Make the program from the source code. Go to [Build it yourself](#build-it-yourself). |
+
+All downloads are on the [**Releases page**](../../releases/latest), under *Assets*.
+
+### Windows
 
 1. Download the file that ends with **setup.exe** and open it.
-2. If Windows shows a blue warning, click *More info* and then *Run anyway*. The
-   warning appears because Ferrum has no paid signature.
+2. If a blue window appears, click *More info* and then *Run anyway*. Windows shows it for
+   every program without a paid signature.
 3. Click through the installer. Ferrum is now in the start menu.
 
-To use it without installing anything, download the **.zip** file instead, unpack it
-and open `ferrum.exe`.
+You do not want to install anything? Download the file that ends with **windows-x86_64.zip**,
+unpack it and open `ferrum.exe`.
 
 ### Ubuntu, Linux Mint and Debian
 
@@ -52,7 +54,7 @@ and open `ferrum.exe`.
    sudo apt install ./ferrum_*.deb
    ```
 
-3. Start *Ferrum* from the application menu.
+3. Ferrum is now in the application menu.
 
 ### Other Linux systems
 
@@ -65,79 +67,46 @@ and open `ferrum.exe`.
    ./install.sh
    ```
 
-3. Start *Ferrum* from the application menu.
-
-The system should be from 2022 or later, such as Ubuntu 22.04 or Debian 12.
-
-### Update and remove
-
-**Update:** delete the old download and install the new one in the same way. Your
-settings and your last game are kept.
-
-**Remove:**
-
-- Windows: *Settings*, *Apps*, *Ferrum*, *Uninstall*
-- Ubuntu, Linux Mint and Debian: `sudo apt remove ferrum`
-- Other Linux systems: `./install.sh --uninstall` in the folder that you unpacked
-
-If the window stays black or there is no sound, look
-[here](docs/GUIDE.md#if-something-does-not-work).
+3. Ferrum is now in the application menu.
 
 ## Build it yourself
 
-This works on Windows and Linux. The first time it takes about ten minutes.
+The first time, this takes about ten minutes.
 
-1. Install Rust from [rustup.rs](https://rustup.rs).
-   - Windows: it offers to install the Visual Studio Build Tools as well. Accept that.
-   - Ubuntu, Linux Mint and Debian: also run `sudo apt install build-essential`
-   - Fedora: `sudo dnf install gcc`, Arch: `sudo pacman -S base-devel`
-2. At the top of this page, click *Code* and *Download ZIP*. Unpack the file.
+1. Install Rust from [rustup.rs](https://rustup.rs). You also need a C compiler:
+
+   - Windows: the Rust installer offers the *Visual Studio Build Tools*. Accept that.
+   - Ubuntu, Linux Mint, Debian: `sudo apt install build-essential`
+   - Fedora: `sudo dnf install gcc`
+   - Arch: `sudo pacman -S base-devel`
+
+2. At the top of this page, click *Code* and then *Download ZIP*. Unpack the file.
 3. Open a terminal in the unpacked folder and enter:
 
    ```
    cargo run --release
    ```
 
-Ferrum opens as soon as it is ready. The finished program is `target/release/ferrum`, on
-Windows `ferrum.exe`: a single file that can be copied anywhere.
+Ferrum opens when it is ready. The finished program is `target/release/ferrum`, on Windows
+`ferrum.exe`. It is a single file that you can copy anywhere.
 
-The engine alone, for other chess programs, is built with
-`cargo build --release -p ferrum-engine`. The result is `target/release/ferrum-uci`.
+## Update
 
-### Packages
+Delete the old download and install the new one in the same way. Your settings and your last
+game stay.
 
-These commands make the files for the Releases page:
+## Uninstall
 
-| Command | Result in `dist/` |
-| --- | --- |
-| `packaging/linux/package.sh` | `.tar.gz` and `.deb` |
-| `powershell -ExecutionPolicy Bypass -File packaging\windows\package.ps1` | `.zip` and, if [NSIS](https://nsis.sourceforge.io) is installed, an installer |
-| `packaging/windows/cross-package.sh` | the same for Windows, but made on Linux |
+- **Windows**: *Settings* → *Apps* → *Ferrum* → *Uninstall*
+- **Ubuntu, Linux Mint, Debian**: `sudo apt remove ferrum`
+- **Other Linux systems**: `./install.sh --uninstall` in the folder that you unpacked
+- **Without installation, or built yourself**: delete the folder
 
-Linux packages that are made on Debian 13 need glibc 2.35 or newer. To support older
-systems, make them there.
+Your settings and your last game stay on the computer. The guide says
+[where they are](docs/GUIDE.md#where-ferrum-keeps-its-files), if you want to delete them too.
 
-## Development
+## More
 
-| Folder | Content |
-| --- | --- |
-| `crates/core` | Chess rules, positions, FEN, SAN, PGN and the game tree |
-| `crates/engine` | The engine: search, neural network, UCI program |
-| `crates/app` | The desktop application, made with [egui](https://github.com/emilk/egui) |
-| `crates/tools` | Benchmarks, engine matches, training and tuning |
-
-```
-cargo test --workspace              # all tests, a few minutes the first time
-cargo run --release -p ferrum-tools -- bench    # speed, depth and memory
-cargo run --release -p ferrum-tools -- perft 6  # count and time the move generator
-```
-
-- [docs/ENGINE.md](docs/ENGINE.md) explains how the engine works, how strong it is
-  and how it was measured, trained and tuned.
-- [docs/STATUS.md](docs/STATUS.md) lists what is finished, tested and missing.
-
-## Artwork and libraries
-
-The piece drawings and fonts come from other authors, who allow their use; see
-[NOTICE.txt](crates/app/assets/NOTICE.txt). Every package contains the licences of
-all artwork and libraries in it.
+- [User guide](docs/GUIDE.md): everything the program can do, step by step
+- [The engine](docs/ENGINE.md): how it works and how strong it is
+- [Artwork](crates/app/assets/NOTICE.txt): who made the pieces and fonts, and their licences
