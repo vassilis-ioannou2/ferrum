@@ -38,8 +38,8 @@ What works, how it was checked, and what is missing. Last updated for version
 ## Not finished or not tested
 
 - **Real Windows computers.** The Windows program was built with a cross compiler
-  and tried out under Wine: installing, removing, playing moves, copy and paste,
-  sound, settings, restart, and the message after a crash.
+  and tried out under Wine: installing, updating, removing, playing moves, opening
+  PGN files, copy and paste, sound, settings, restart, and the message after a crash.
   It has not run on a real Windows 10 or 11 yet. The build with Microsoft's
   compiler, as the README describes it, has not been tried either.
 - **Dropping a file onto the window** does not work with Wayland, because the library

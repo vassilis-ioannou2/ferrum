@@ -5,6 +5,7 @@
 ; are needed.
 
 Unicode true
+!include "LogicLib.nsh"
 !include "MUI2.nsh"
 
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ferrum"
@@ -36,10 +37,29 @@ VIAddVersionKey "LegalCopyright" ""
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Windows cannot replace or delete a program that is open.
+!macro WAIT_UNTIL_CLOSED FILE HINT
+    ${While} ${FileExists} "$INSTDIR\${FILE}"
+        ClearErrors
+        FileOpen $0 "$INSTDIR\${FILE}" a
+        ${IfNot} ${Errors}
+            FileClose $0
+            ${Break}
+        ${EndIf}
+        ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${HINT}, then click Retry." /SD IDCANCEL IDCANCEL`
+            Abort "Nothing was changed, because ${FILE} is still open."
+        ${EndIf}
+    ${EndWhile}
+!macroend
+!macro WAIT_UNTIL_ALL_CLOSED
+    !insertmacro WAIT_UNTIL_CLOSED "ferrum.exe" "Ferrum is still open. Please close it"
+    !insertmacro WAIT_UNTIL_CLOSED "ferrum-uci.exe" "Another chess program is using the engine of Ferrum. Please close that program"
+!macroend
+
 Section "Ferrum" SectionProgram
     SectionIn RO
+    !insertmacro WAIT_UNTIL_ALL_CLOSED
     SetOutPath "$INSTDIR"
-    ; Fails while Ferrum is running; NSIS then offers to try again.
     File "${SOURCE}\ferrum.exe"
     File "${SOURCE}\ferrum-uci.exe"
     File "${SOURCE}\GUIDE.md"
@@ -72,6 +92,7 @@ SectionEnd
 
 ; Settings and the last game in %APPDATA%\Ferrum are kept.
 Section "Uninstall"
+    !insertmacro WAIT_UNTIL_ALL_CLOSED
     Delete "$INSTDIR\ferrum.exe"
     Delete "$INSTDIR\ferrum-uci.exe"
     Delete "$INSTDIR\GUIDE.md"
