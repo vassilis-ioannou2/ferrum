@@ -732,6 +732,11 @@ impl FerrumApp {
                 self.session.edit_move(from, to);
                 self.hear(Sound::Move);
             }
+            Action::Browse(moves) => self.navigate(|session| {
+                for _ in 0..moves.abs() {
+                    if moves > 0 { session.next() } else { session.previous() }
+                }
+            }),
         }
     }
 

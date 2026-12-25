@@ -10,6 +10,9 @@ use eframe::egui::{
 use ferrum_core::{Color, Move, Piece, PieceType, Setup, Square};
 
 const ANIMATION_SECONDS: f64 = 0.16;
+/// How far a touchpad has to scroll for one move, in points. A wheel does it with every
+/// notch.
+const SCROLL_PER_MOVE: f32 = 50.0;
 
 const LAST_MOVE: Color32 = Color32::from_rgba_unmultiplied_const(0xF2, 0xC9, 0x3B, 110);
 const SELECTED: Color32 = Color32::from_rgba_unmultiplied_const(0x4C, 0xBF, 0x86, 140);
@@ -102,6 +105,8 @@ pub enum Action {
     Refused,
     Place(Square, Option<Piece>),
     Relocate(Square, Square),
+    /// Go so many moves forward in the game, or back if that is negative.
+    Browse(i32),
 }
 
 pub struct Board<'a> {
@@ -165,6 +170,8 @@ pub struct BoardState {
     stroke: Option<(Option<Piece>, Square)>,
     /// The mated king and when it begins to fall.
     fall: Option<(Square, f64)>,
+    /// The part of a move that has already been scrolled.
+    scrolled: f32,
     rect: Option<Rect>,
 }
 
@@ -309,8 +316,20 @@ impl Board<'_> {
         let over = pos.and_then(|p| geometry.square_at(p));
         let on_board = response.contains_pointer() || response.is_pointer_button_down_on();
 
+        // Who has changed their mind can put the piece back.
+        let (escape, right) =
+            ui.input(|i| (i.key_pressed(egui::Key::Escape), i.pointer.secondary_pressed()));
+        if escape || (right && self.tool == Tool::Play) {
+            state.reset_interaction();
+        }
         if state.is_choosing_promotion() {
             return self.choose_promotion(ui, response, geometry, state);
+        }
+        if self.tool == Tool::Play && response.contains_pointer() && state.drag.is_none() {
+            let moves = scrolled_moves(ui, state);
+            if moves != 0 {
+                return Some(Action::Browse(moves));
+            }
         }
 
         if on_board && let Some(sq) = over {
@@ -499,7 +518,7 @@ impl Board<'_> {
         geometry: Geometry,
         state: &mut BoardState,
     ) -> Option<Action> {
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) || response.clicked_elsewhere() {
+        if response.clicked_elsewhere() {
             state.promotion.clear();
             return None;
         }
@@ -705,6 +724,27 @@ impl Board<'_> {
             textures.paint(painter, piece, rect.shrink(rect.width() * shrink), 1.0);
         }
     }
+}
+
+/// How many moves the wheel has gone forward, or back if that is negative.
+fn scrolled_moves(ui: &Ui, state: &mut BoardState) -> i32 {
+    let moves = |event: &egui::Event| match event {
+        // This changes the size of everything.
+        egui::Event::MouseWheel { modifiers, .. } if modifiers.any() => 0.0,
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => {
+            -delta.y / SCROLL_PER_MOVE
+        }
+        egui::Event::MouseWheel { delta, .. } => -delta.y,
+        _ => 0.0,
+    };
+    let scrolled: f32 = ui.input(|i| i.events.iter().map(moves).sum());
+    if scrolled * state.scrolled < 0.0 {
+        state.scrolled = 0.0;
+    }
+    state.scrolled += scrolled;
+    let whole = state.scrolled.trunc();
+    state.scrolled -= whole;
+    whole as i32
 }
 
 /// Works out which pieces moved between two boards.

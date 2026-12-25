@@ -4,7 +4,10 @@
 //! needs a graphics driver, and as Vulkan does not like many devices being
 //! created at the same time, it should be combined with `--test-threads=1`.
 
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Role, Vec2, vec2};
+use eframe::egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, Rect, Role,
+    TouchPhase, Vec2, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use ferrum_app::FerrumApp;
@@ -351,6 +354,71 @@ fn history_navigation_and_undo() {
     // Whoever only looks around does not change anything.
     press(&mut ui, "Previous move");
     ui.get_by_label("h5");
+}
+
+#[test]
+fn the_wheel_goes_through_the_game() {
+    let mut ui = launch();
+    play_out(&mut ui, "e2e4 e7e5 g1f3 b8c6");
+    let end = fen(&ui);
+    let place = |ui: &Ui| ui.state().session.game().path(ui.state().session.current()).len() - 1;
+    let scroll = |ui: &mut Ui, unit, y| {
+        ui.event(Event::MouseWheel {
+            unit,
+            delta: vec2(0.0, y),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        ui.run_steps(2);
+    };
+    let middle = ui.state().board_rect().unwrap().center();
+    ui.hover_at(middle);
+    ui.step();
+    scroll(&mut ui, MouseWheelUnit::Line, 1.0);
+    assert_eq!(place(&ui), 3);
+    scroll(&mut ui, MouseWheelUnit::Line, 2.0);
+    assert_eq!(place(&ui), 1);
+    scroll(&mut ui, MouseWheelUnit::Line, -1.0);
+    assert_eq!(place(&ui), 2);
+    // A touchpad scrolls smoothly.
+    for expected in [2, 2, 3, 3, 4] {
+        scroll(&mut ui, MouseWheelUnit::Point, -20.0);
+        assert_eq!(place(&ui), expected);
+    }
+    scroll(&mut ui, MouseWheelUnit::Line, -5.0);
+    assert_eq!(fen(&ui), end, "nothing comes after the end");
+    // It means something else everywhere else.
+    ui.hover_at(ui.get_by_label("Auto respond").rect().center());
+    ui.step();
+    scroll(&mut ui, MouseWheelUnit::Line, 1.0);
+    assert_eq!(fen(&ui), end);
+}
+
+#[test]
+fn a_piece_can_be_put_back() {
+    let mut ui = launch();
+    let (from, to) = (at(&ui, "e2"), at(&ui, "e4"));
+    let start = fen(&ui);
+    ui.hover_at(from);
+    ui.step();
+    button(&ui, from, PointerButton::Primary, true);
+    ui.step();
+    ui.hover_at(to);
+    ui.step();
+    click_at(&mut ui, to, PointerButton::Secondary);
+    button(&ui, to, PointerButton::Primary, false);
+    ui.run_steps(2);
+    assert_eq!(fen(&ui), start);
+    // After a click, the escape key does it.
+    click(&mut ui, "e2");
+    ui.key_press(Key::Escape);
+    ui.run_steps(2);
+    click(&mut ui, "e4");
+    assert_eq!(fen(&ui), start);
+    assert_eq!(ui.state().notice(), None, "that was not a move");
+    drag(&mut ui, "e2", "e4");
+    assert_ne!(fen(&ui), start);
 }
 
 #[test]
