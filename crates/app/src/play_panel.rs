@@ -29,8 +29,4 @@ pub fn show(ui: &mut Ui, settings: &mut Settings) {
             settings.move_seconds = time.unwrap_or(settings.move_seconds);
         }
     });
-    ui.checkbox(&mut settings.show_both, "Show best moves for both").on_hover_text(
-        "Also show what the engine would play for the other side. If not, it keeps that to \
-         itself.",
-    );
 }

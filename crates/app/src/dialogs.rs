@@ -64,9 +64,10 @@ pub fn settings(
         if ui.button("Restore defaults").clicked() {
             // The game goes on as before.
             *settings = Settings {
+                shown: settings.shown,
+                shown_in_play: settings.shown_in_play,
                 auto_respond: settings.auto_respond,
                 engine_side: settings.engine_side,
-                show_both: settings.show_both,
                 brilliant: settings.brilliant,
                 thinking: settings.thinking,
                 move_seconds: settings.move_seconds,

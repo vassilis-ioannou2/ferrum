@@ -52,6 +52,25 @@ impl EngineSide {
     }
 }
 
+/// One of the two sides, both or none.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Sides {
+    pub white: bool,
+    pub black: bool,
+}
+
+impl Sides {
+    pub const NONE: Sides = Sides { white: false, black: false };
+    pub const BOTH: Sides = Sides { white: true, black: true };
+
+    pub fn has(self, color: Color) -> bool {
+        match color {
+            Color::White => self.white,
+            Color::Black => self.black,
+        }
+    }
+}
+
 /// How long the engine thinks before it plays a move.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Thinking {
@@ -233,12 +252,14 @@ pub struct Settings {
     /// Number of candidate moves to show.
     pub lines: usize,
     pub auto_analysis: bool,
+    /// The sides whose best moves are shown. Whoever plays against the engine wants
+    /// something else than whoever analyses a game, so there are two of these.
+    pub shown: Sides,
+    pub shown_in_play: Sides,
 
     /// The engine plays one side, or both, by itself.
     pub auto_respond: bool,
     pub engine_side: EngineSide,
-    /// Show the best moves of the other side, too, while it does that.
-    pub show_both: bool,
     /// The engine prefers brilliant moves, as long as they are good enough.
     pub brilliant: bool,
     pub thinking: Thinking,
@@ -293,9 +314,10 @@ impl Default for Settings {
             analysis_seconds: 60.0,
             lines: 3,
             auto_analysis: true,
+            shown: Sides::BOTH,
+            shown_in_play: Sides::NONE,
             auto_respond: false,
             engine_side: EngineSide::default(),
-            show_both: false,
             brilliant: false,
             thinking: Thinking::default(),
             move_seconds: 3.0,
@@ -317,6 +339,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The sides whose best moves are shown at the moment.
+    pub fn shown_now(&self) -> Sides {
+        if self.auto_respond { self.shown_in_play } else { self.shown }
+    }
+
+    pub fn shown_now_mut(&mut self) -> &mut Sides {
+        if self.auto_respond { &mut self.shown_in_play } else { &mut self.shown }
+    }
+
     /// What the engine gets to work with.
     pub fn resources(&self) -> Resources {
         match self.power {

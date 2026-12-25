@@ -14,7 +14,7 @@ use crate::play_panel;
 use crate::review::{Reviewer, Summary, Verdict};
 use crate::review_panel::{self, ReviewAction};
 use crate::session::Session;
-use crate::settings::{EngineSide, Resources, Settings, Storage, Thinking};
+use crate::settings::{EngineSide, Resources, Settings, Sides, Storage, Thinking};
 use crate::sound::{Sound, Sounds};
 use crate::theme;
 use crate::widgets::{dim, divider, flat_button, icon_button, toggle_button};
@@ -119,6 +119,8 @@ pub struct FerrumApp {
     reviewer: Reviewer,
     /// The candidate move under the pointer.
     preview: Option<Move>,
+    /// The pointer has moved since the candidates changed.
+    pointing: bool,
     /// The same for a move that would have been better than the one played.
     missed: Option<Move>,
     /// The last move was a sacrifice that is only brilliant if somebody takes what it
@@ -191,6 +193,7 @@ impl FerrumApp {
             eval_bar: EvalBar::default(),
             reviewer: Reviewer::new(ctx.clone()),
             preview: None,
+            pointing: false,
             missed: None,
             offer: None,
             board: BoardState::default(),
@@ -424,14 +427,20 @@ impl FerrumApp {
             && self.settings.engine_side.plays(self.session.setup().turn)
     }
 
-    /// Does the engine only play its own side and keep to itself what it thinks of
-    /// this position, because it is the turn of the other one?
+    /// Is it the turn of a side whose best moves are not to be shown?
+    fn is_hidden(&self) -> bool {
+        self.subject.is_some() && !self.settings.shown_now().has(self.session.setup().turn)
+    }
+
+    /// Does the engine play by itself without telling what it thinks?
+    fn is_brief(&self) -> bool {
+        self.settings.auto_respond && self.settings.shown_now() == Sides::NONE
+    }
+
+    /// The same, while it is the turn of the other side. Then there is nothing to see and
+    /// nothing to press.
     pub fn is_quiet(&self) -> bool {
-        self.settings.auto_respond
-            && !self.settings.show_both
-            && self.subject.is_some()
-            && !self.engine_to_move()
-            && !self.wishes.analyse
+        self.is_brief() && self.subject.is_some() && !self.engine_to_move()
     }
 
     // ----- engine ----------------------------------------------------------
@@ -481,6 +490,7 @@ impl FerrumApp {
         if subject != self.subject {
             self.subject = subject;
             self.wishes = Wishes::default();
+            self.pointing = false;
         }
 
         let task = self.subject.as_ref().and_then(|subject| {
@@ -491,8 +501,8 @@ impl FerrumApp {
                 true => Some(Thinking::Fixed),
                 false => by_itself.then_some(settings.thinking),
             };
-            let wanted =
-                settings.auto_analysis || its_turn || (settings.auto_respond && settings.show_both);
+            let promised = settings.auto_respond && !self.is_hidden();
+            let wanted = settings.auto_analysis || its_turn || promised;
             let analyse = wishes.analyse || (wanted && !wishes.pause);
             if play.is_none() && !analyse {
                 return None;
@@ -571,10 +581,10 @@ impl FerrumApp {
         }
     }
 
-    /// How many candidate moves to look at. The engine only shows one for its own
-    /// side.
+    /// How many candidate moves to look at. Those that nobody will see only cost
+    /// strength.
     fn lines(&self) -> usize {
-        if self.is_quiet() || self.engine_to_move() { 1 } else { self.settings.lines }
+        if self.is_hidden() { 1 } else { self.settings.lines }
     }
 
     /// Plays the best move found so far, or lets the engine find one first.
@@ -603,21 +613,21 @@ impl FerrumApp {
     fn engine_part(&mut self, ui: &mut Ui) {
         let about_to_play = self.task.as_ref().is_some_and(|task| task.play.is_some());
         let its_turn = self.engine_to_move();
-        let turn = match self.session.setup().turn {
-            _ if its_turn && about_to_play => Turn::Engine,
-            _ if its_turn => Turn::EngineOnRequest,
-            color => Turn::Other(color),
+        let turn = match about_to_play {
+            _ if !its_turn => Turn::Other,
+            true => Turn::Engine,
+            false => Turn::EngineOnRequest,
         };
-        let brief = self.settings.auto_respond
-            && !self.settings.show_both
-            && (its_turn || !self.wishes.analyse);
         let view = EngineView {
             report: self.report(),
             status: self.analyzer.status(),
             outcome: self.session.outcome(),
             available: self.subject.is_some(),
-            brief: brief.then_some(turn),
+            color: self.session.setup().turn,
+            brief: self.is_brief().then_some(turn),
+            shown: self.settings.shown_now(),
             lines: self.settings.lines,
+            pointing: self.pointing,
             brilliant: self.settings.brilliant,
         };
         match view.show(ui) {
@@ -627,12 +637,16 @@ impl FerrumApp {
             Some(EngineAction::Play(mv)) => self.play_recommended(mv),
             Some(EngineAction::Preview(mv)) => self.preview = Some(mv),
             Some(EngineAction::Brilliant(on)) => self.settings.brilliant = on,
+            Some(EngineAction::Show(sides)) => {
+                *self.settings.shown_now_mut() = sides;
+                self.pointing = false;
+            }
             None => {}
         }
     }
 
     /// The arrow on the board: the best move, or the one under the pointer. If the
-    /// best move is a secret, it is the move that the engine has just played.
+    /// best move is hidden, it is the move that the engine has just played by itself.
     pub fn arrow(&self) -> Option<Arrow> {
         // While pieces are being placed, an arrow would only be in the way.
         if !self.settings.show_arrows || self.session.is_editing() {
@@ -652,10 +666,11 @@ impl FerrumApp {
         if let Some(mv) = self.missed {
             return Some(arrow(mv, color(0, false), 1.0, false));
         }
-        if self.is_quiet() {
+        if self.is_hidden() {
             let mv = self.session.last_move()?;
             let piece = self.session.setup().get(mv.to())?;
-            let by_engine = self.settings.engine_side.plays(piece.color());
+            let by_engine =
+                self.settings.auto_respond && self.settings.engine_side.plays(piece.color());
             let color = color(0, self.session.is_brilliant());
             return by_engine.then(|| arrow(mv, color, 0.8, true));
         }
@@ -760,12 +775,11 @@ impl FerrumApp {
         if pressed(Modifiers::NONE, Key::E) {
             self.toggle_editor();
         }
-        if pressed(Modifiers::NONE, Key::A) {
-            let running = self.analyzer.is_running() && !self.is_quiet();
-            if running { self.stop_analysis() } else { self.start_analysis() }
+        // These two only do what a button on the screen does.
+        if !self.is_quiet() && pressed(Modifiers::NONE, Key::A) {
+            if self.analyzer.is_running() { self.stop_analysis() } else { self.start_analysis() }
         }
-        // Space also presses focused buttons, which must not do both. And it
-        // only does what the button on the screen does.
+        // Space also presses focused buttons, which must not do both.
         let focused = ctx.memory(|m| m.focused().is_some());
         let shown = self.subject.is_some() && !self.session.is_editing() && !self.is_quiet();
         if shown && !focused && pressed(Modifiers::NONE, Key::Space) {
@@ -1085,6 +1099,7 @@ impl FerrumApp {
         ui.spacing_mut().item_spacing.y = if ui.available_height() < 640.0 { 5.0 } else { 10.0 };
         self.preview = None;
         self.missed = None;
+        self.pointing |= ui.input(|i| i.pointer.delta() != Vec2::ZERO);
         if self.session.is_editing() {
             let footer = Panel::bottom("editor-footer")
                 .show_separator_line(false)

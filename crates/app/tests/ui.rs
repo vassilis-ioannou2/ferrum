@@ -10,7 +10,7 @@ use egui_kittest::kittest::Queryable;
 use ferrum_app::FerrumApp;
 use ferrum_app::analysis::Status;
 use ferrum_app::review::Verdict;
-use ferrum_app::settings::{EngineSide, Power, Settings, Storage, Thinking};
+use ferrum_app::settings::{EngineSide, Power, Settings, Sides, Storage, Thinking};
 use ferrum_app::sound::Sound;
 use ferrum_core::{Color, Piece, Setup, Square};
 use ferrum_engine::Score;
@@ -136,6 +136,12 @@ fn drag(ui: &mut Ui, from: &str, to: &str) {
 
 fn press(ui: &mut Ui, label: &str) {
     ui.get_by_label(label).click();
+    ui.run_steps(3);
+}
+
+/// Clicks one of the two boxes that say whose best moves are shown.
+fn tick(ui: &mut Ui, side: &str) {
+    ui.get_by_role_and_label(Role::CheckBox, side).click();
     ui.run_steps(3);
 }
 
@@ -941,6 +947,14 @@ fn the_best_move_is_played_on_request_only() {
     let label = format!("Play {second}");
     press(&mut ui, &label);
     assert!(ui.query_by_label(&second).is_some());
+    // The pointer is still there, but nobody has pointed at any of the replies.
+    wait_for_analysis(&mut ui);
+    assert_eq!(arrow(&ui), Some(squares_of_candidate(&ui, 0)));
+    let second = ui.state().report().unwrap().candidates[1].san.clone();
+    let row = ui.get_by_label(&format!("Play {second}")).rect().center();
+    ui.hover_at(row + vec2(3.0, 0.0));
+    ui.run_steps(3);
+    assert_eq!(arrow(&ui), Some(squares_of_candidate(&ui, 1)));
 }
 
 #[test]
@@ -1022,8 +1036,10 @@ fn the_engine_answers_by_itself() {
     let best = best_move(&ui);
     assert!(ui.query_by_label(&format!("Play {best}")).is_none());
     ui.key_press(Key::Space);
+    ui.key_press(Key::A);
     ui.run_steps(3);
     assert_eq!(ui.state().session.setup(), &Setup::standard());
+    assert_eq!(arrow(&ui), None);
     screenshot(&mut ui, "waiting");
 
     drag(&mut ui, "e2", "e4");
@@ -1049,14 +1065,51 @@ fn the_engine_answers_by_itself() {
 }
 
 #[test]
-fn the_best_moves_of_both_sides_can_be_shown() {
+fn the_best_moves_of_one_side_can_be_hidden() {
+    let mut ui = launch_with(modest());
+    wait_for_analysis(&mut ui);
+    assert_eq!(ui.state().settings.shown_now(), Sides::BOTH);
+    let below = |ui: &Ui| ui.get_by_label("Game review").rect().top();
+    let height = below(&ui);
+    tick(&mut ui, "Black");
+    wait_for_analysis(&mut ui);
+    assert!(arrow(&ui).is_some(), "it is White's turn");
+    press(&mut ui, "Play Best Move");
+    wait_for_analysis(&mut ui);
+    ui.get_by_label("The best moves for Black are hidden");
+    let best = best_move(&ui);
+    assert!(ui.query_by_label(&format!("Play {best}")).is_none());
+    assert_eq!(arrow(&ui), None);
+    assert_eq!(below(&ui), height, "nothing jumps");
+    screenshot(&mut ui, "one-side");
+    // Whoever asks for the move gets it anyway.
+    stop(&mut ui);
+    let best = best_move(&ui);
+    press(&mut ui, "Play Best Move");
+    ui.get_by_label(&best);
+    wait_for_analysis(&mut ui);
+    assert!(arrow(&ui).is_some());
+    // Without either of them, there is still an evaluation.
+    tick(&mut ui, "White");
+    wait_for_analysis(&mut ui);
+    ui.get_by_label("The best moves for White are hidden");
+    assert_eq!(arrow(&ui), None);
+    assert_eq!(below(&ui), height);
+    tick(&mut ui, "White");
+    wait_for_analysis(&mut ui);
+    assert_eq!(ui.state().report().unwrap().candidates.len(), 3);
+}
+
+#[test]
+fn the_best_moves_can_be_shown_while_the_engine_plays() {
     let settings =
         Settings { auto_respond: true, move_seconds: 0.1, auto_analysis: false, ..modest() };
     let mut ui = launch_with(settings);
     ui.run_steps(5);
     assert_eq!(arrow(&ui), None);
     // Ticking the box is enough, even if nothing is analysed otherwise.
-    press(&mut ui, "Show best moves for both");
+    tick(&mut ui, "White");
+    let height = ui.get_by_label("Game review").rect().top();
     for number in 1..=2 {
         wait_for_analysis(&mut ui);
         assert_eq!(ui.state().session.setup().fullmove_number, number);
@@ -1065,21 +1118,45 @@ fn the_best_moves_of_both_sides_can_be_shown() {
         assert_eq!(arrow(&ui), Some(squares_of_candidate(&ui, 0)));
         let best = best_move(&ui);
         assert!(ui.query_by_label(&format!("Play {best}")).is_some());
-        screenshot(&mut ui, &format!("both-{number}"));
+        screenshot(&mut ui, &format!("shown-in-play-{number}"));
         // The answer to it still comes by itself.
         press(&mut ui, "Play Best Move");
         assert_eq!(ui.state().session.setup().turn, Color::Black);
+        ui.get_by_label("The best moves for Black are hidden");
+        assert_eq!(ui.get_by_label("Game review").rect().top(), height, "nothing jumps");
         wait(&mut ui, "Black answers", |app| app.session.setup().turn == Color::White);
     }
-    press(&mut ui, "Show best moves for both");
-    ui.run_steps(3);
-    assert!(ui.query_by_label("Waiting for White's move").is_some());
-    let played = ui.state().session.last_move().unwrap();
-    assert_eq!(arrow(&ui), Some((played.from(), played.to())));
+    let last_move = |ui: &Ui| ui.state().session.last_move().map(|mv| (mv.from(), mv.to()));
+    tick(&mut ui, "White");
+    ui.get_by_label("Waiting for White's move");
+    assert_eq!(arrow(&ui), last_move(&ui));
+    // Seeing what the engine thinks does not mean seeing what one could play oneself.
+    tick(&mut ui, "Black");
+    ui.get_by_label("The best moves for White are hidden");
+    assert_eq!(arrow(&ui), last_move(&ui));
 }
 
 #[test]
-fn in_an_earlier_position_the_engine_only_shows_its_move() {
+fn auto_respond_has_its_own_choice_of_best_moves() {
+    let mut ui = launch_with(Settings { auto_analysis: false, ..modest() });
+    let shown = |ui: &Ui| ui.state().settings.shown_now();
+    tick(&mut ui, "Black");
+    let white = Sides { white: true, black: false };
+    assert_eq!(shown(&ui), white);
+    // Nobody wants to be told what to play against the engine without asking for it.
+    press(&mut ui, "Auto respond");
+    assert_eq!(shown(&ui), Sides::NONE);
+    tick(&mut ui, "Black");
+    let black = Sides { white: false, black: true };
+    assert_eq!(shown(&ui), black);
+    press(&mut ui, "Auto respond");
+    assert_eq!(shown(&ui), white);
+    press(&mut ui, "Auto respond");
+    assert_eq!(shown(&ui), black);
+}
+
+#[test]
+fn in_an_earlier_position_the_engine_plays_on_request_only() {
     let settings =
         Settings { auto_respond: true, move_seconds: 0.1, auto_analysis: false, ..modest() };
     let mut ui = launch_with(settings);
@@ -1088,17 +1165,23 @@ fn in_an_earlier_position_the_engine_only_shows_its_move() {
     wait(&mut ui, "Black answers", |app| app.session.setup().turn == Color::White);
     press(&mut ui, "Previous move");
     wait_for_analysis(&mut ui);
-    assert_eq!(arrow(&ui), Some(squares_of_candidate(&ui, 0)));
+    assert_eq!(arrow(&ui), None, "nobody wants to see best moves");
     screenshot(&mut ui, "earlier-position");
     press(&mut ui, "Play Best Move");
     assert_eq!(ui.state().session.setup().turn, Color::White);
-    assert!(ui.query_by_label("Waiting for White's move").is_some());
+    ui.get_by_label("Waiting for White's move");
+    // Who does want to see them only has to say so.
+    press(&mut ui, "Previous move");
+    tick(&mut ui, "Black");
+    wait_for_analysis(&mut ui);
+    assert_eq!(arrow(&ui), Some(squares_of_candidate(&ui, 0)));
+    assert_eq!(ui.state().report().unwrap().candidates.len(), 3);
+    tick(&mut ui, "Black");
 
     // If Black really played something else, that can be entered here.
-    press(&mut ui, "Previous move");
     drag(&mut ui, "h7", "h6");
     assert_eq!(piece(&ui, "h6"), Some(Piece::BlackPawn));
-    assert!(ui.query_by_label("Waiting for White's move").is_some());
+    ui.get_by_label("Waiting for White's move");
     drag(&mut ui, "d2", "d4");
     wait(&mut ui, "Black answers", |app| app.session.setup().turn == Color::White);
     assert_eq!(ui.state().session.setup().fullmove_number, 3);
@@ -1314,10 +1397,17 @@ fn the_review_never_mixes_up_two_games() {
 #[test]
 fn everything_is_visible_in_windows_of_any_size() {
     let sizes = [(860.0, 600.0), (960.0, 600.0), (1240.0, 860.0), (1536.0, 800.0)];
-    let cases = [(false, false, true), (true, false, true), (true, true, false)];
-    for (auto_respond, show_both, review) in cases {
-        let settings =
-            Settings { auto_respond, show_both, review, auto_analysis: false, ..modest() };
+    let cases = [(false, true, true), (true, false, true), (true, true, false)];
+    for (auto_respond, shown, review) in cases {
+        let sides = if shown { Sides::BOTH } else { Sides::NONE };
+        let settings = Settings {
+            auto_respond,
+            shown: sides,
+            shown_in_play: sides,
+            review,
+            auto_analysis: false,
+            ..modest()
+        };
         let mut ui = launch_with(settings);
         for from_to in [("e2", "e4"), ("e7", "e5")] {
             drag(&mut ui, from_to.0, from_to.1);
@@ -1338,7 +1428,7 @@ fn everything_is_visible_in_windows_of_any_size() {
                 "Auto respond",
                 "Both",
                 "Until sure",
-                "Show best moves for both",
+                "Show best moves for",
                 "Brilliant moves",
                 "Previous move",
                 "Game review",
@@ -1348,11 +1438,12 @@ fn everything_is_visible_in_windows_of_any_size() {
             if review {
                 labels.push("The course of the game");
             }
-            labels.push(match auto_respond && !show_both {
-                true => "Waiting for White's move",
-                false => "Play Best Move",
-            });
-            let rects: Vec<Rect> = labels.iter().map(|l| ui.get_by_label(l).rect()).collect();
+            labels.push(if shown { "Play Best Move" } else { "Waiting for White's move" });
+            let mut rects: Vec<Rect> = labels.iter().map(|l| ui.get_by_label(l).rect()).collect();
+            for side in ["White", "Black"] {
+                labels.push(side);
+                rects.push(ui.get_by_role_and_label(Role::CheckBox, side).rect());
+            }
             let window = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
             for (i, rect) in rects.iter().enumerate() {
                 assert!(window.contains_rect(*rect), "{} at {width}: {rect:?}", labels[i]);
@@ -1363,7 +1454,7 @@ fn everything_is_visible_in_windows_of_any_size() {
             let below = ui.get_by_label("Flip board").rect();
             assert!(below.top() > board.bottom() && below.right() <= board.right() + 1.0);
             assert!(board.width() > 0.44 * width.min(height * 1.4), "{board:?}");
-            screenshot(&mut ui, &format!("size-{width}-{auto_respond}-{show_both}-{review}"));
+            screenshot(&mut ui, &format!("size-{width}-{auto_respond}-{shown}-{review}"));
         }
     }
 }

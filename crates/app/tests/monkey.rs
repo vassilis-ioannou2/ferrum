@@ -8,7 +8,7 @@ use ferrum_app::FerrumApp;
 use ferrum_app::analysis::Report;
 use ferrum_app::autosave::Autosave;
 use ferrum_app::session::Session;
-use ferrum_app::settings::{EngineSide, Power, Settings, Thinking};
+use ferrum_app::settings::{EngineSide, Power, Settings, Sides, Thinking};
 use ferrum_core::{Game, NodeId, pgn};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
@@ -182,7 +182,8 @@ fn play(seed: u64, steps: usize) {
                 let settings = &mut ui.state_mut().settings;
                 settings.review = random.below(3) > 0;
                 settings.auto_respond = random.below(3) > 0;
-                settings.show_both = random.below(2) == 0;
+                *settings.shown_now_mut() =
+                    Sides { white: random.below(2) == 0, black: random.below(2) == 0 };
                 settings.engine_side =
                     [EngineSide::White, EngineSide::Black, EngineSide::Both][random.below(3)];
                 settings.thinking = [Thinking::Fixed, Thinking::UntilSure][random.below(2)];

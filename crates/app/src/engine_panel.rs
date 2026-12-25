@@ -1,6 +1,7 @@
 //! The engine's opinion: score, candidate moves and the evaluation bar.
 
 use crate::analysis::{Candidate, Report, Status};
+use crate::settings::Sides;
 use crate::theme;
 use crate::widgets::{dim, flat_button, primary_button};
 use eframe::egui::{
@@ -26,6 +27,8 @@ pub enum EngineAction {
     Preview(Move),
     /// Look for brilliant moves, or stop doing so.
     Brilliant(bool),
+    /// Show the best moves of these sides, and hide those of the others.
+    Show(Sides),
 }
 
 /// Everything the panel shows.
@@ -35,11 +38,18 @@ pub struct EngineView<'a> {
     pub outcome: Option<Outcome>,
     /// The position can be analysed at all.
     pub available: bool,
-    /// The engine plays by itself and does not say much about it. This is whose
-    /// turn it is.
+    /// The side to move.
+    pub color: Color,
+    /// The engine plays by itself and is not to show any best moves. That takes no more
+    /// than a line, which says whose turn it is.
     pub brief: Option<Turn>,
+    /// The sides whose best moves are shown.
+    pub shown: Sides,
     /// Rows to reserve, so that the panel does not jump around.
     pub lines: usize,
+    /// The pointer has moved since the candidates changed. Nobody is pointing at what
+    /// has just appeared below it.
+    pub pointing: bool,
     /// The engine looks for brilliant moves.
     pub brilliant: bool,
 }
@@ -50,10 +60,10 @@ pub enum Turn {
     /// The engine's, which is about to play.
     Engine,
     /// The engine's, but the game went on differently from here, or it was told to
-    /// wait. It only shows its move.
+    /// wait.
     EngineOnRequest,
     /// The other side's, whoever makes the moves for it.
-    Other(Color),
+    Other,
 }
 
 const HEADLINE_HEIGHT: f32 = 42.0;
@@ -81,6 +91,7 @@ impl EngineView<'_> {
                 });
             }
         }
+        self.shown_boxes(ui, &mut action);
         action
     }
 
@@ -114,20 +125,26 @@ impl EngineView<'_> {
 
     /// A single line that says what is going on.
     fn summary(&self, ui: &mut Ui, turn: Turn, action: &mut Option<EngineAction>) {
-        let best = self.report.and_then(Report::best);
-        let button = |ui: &mut Ui| {
-            if self.outcome.is_none() && !matches!(turn, Turn::Other(_)) {
-                self.play_button(ui, 156.0, action);
+        let (title, detail) = match (self.outcome, turn) {
+            (Some(outcome), _) => (result(outcome), outcome.to_string()),
+            (None, _) if self.status == Status::Failed => (self.activity().into(), String::new()),
+            (None, Turn::Engine) => ("Thinking".into(), self.numbers()),
+            (None, Turn::Other) => {
+                (format!("Waiting for {}'s move", self.color.name()), String::new())
+            }
+            (None, Turn::EngineOnRequest) => {
+                // The button says it all.
+                let size = vec2(ui.available_width(), HEADLINE_HEIGHT);
+                ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                    self.play_button(ui, size.x, action);
+                });
+                return;
             }
         };
-        let (title, detail) = match (self.outcome, turn, best) {
-            (Some(outcome), ..) => (result(outcome), outcome.to_string()),
-            (None, Turn::Other(color), _) => {
-                (format!("Waiting for {}'s move", color.name()), String::new())
+        let button = |ui: &mut Ui| {
+            if self.outcome.is_none() && turn != Turn::Other {
+                self.play_button(ui, 156.0, action);
             }
-            (None, Turn::Engine, _) => ("Thinking".into(), self.numbers()),
-            (None, _, Some(best)) => (best.san.clone(), self.numbers()),
-            (None, _, None) => (self.activity().into(), String::new()),
         };
         let title = RichText::new(title).font(theme::bold(20.0)).color(Color32::WHITE);
         Self::line(ui, button, |ui| _ = Self::text(ui, title, detail));
@@ -193,31 +210,103 @@ impl EngineView<'_> {
     }
 
     fn candidates(&self, ui: &mut Ui, action: &mut Option<EngineAction>) {
+        let hidden = self.has_moves() && !self.shown.has(self.color);
         let candidates = match self.report {
-            Some(report) if self.outcome.is_none() => report.candidates.as_slice(),
+            Some(report) if self.outcome.is_none() && !hidden => report.candidates.as_slice(),
             _ => &[],
         };
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             for i in 0..self.lines {
                 let size = vec2(ui.available_width(), ROW_HEIGHT);
-                match candidates.get(i) {
-                    Some(candidate) => {
-                        let sacrifice =
-                            self.report.filter(|report| i == 0 && report.is_brilliant());
-                        let sacrifice = sacrifice.and_then(|report| report.sacrifice.as_ref());
-                        let response = candidate_row(ui, i, candidate, sacrifice, size);
-                        if response.clicked() {
-                            *action = Some(EngineAction::Play(candidate.mv));
-                        } else if response.hovered() && action.is_none() {
-                            *action = Some(EngineAction::Preview(candidate.mv));
+                let Some(candidate) = candidates.get(i) else {
+                    // Fewer legal moves than requested, nothing known yet, or a secret.
+                    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_min_size(size);
+                        if hidden && i == 0 {
+                            ui.label(dim(format!(
+                                "The best moves for {} are hidden",
+                                self.color.name()
+                            )));
                         }
-                    }
-                    // Fewer legal moves than requested, or nothing known yet.
-                    None => _ = ui.allocate_exact_size(size, Sense::hover()),
+                    });
+                    continue;
+                };
+                let sacrifice = self.report.filter(|report| i == 0 && report.is_brilliant());
+                let sacrifice = sacrifice.and_then(|report| report.sacrifice.as_ref());
+                let (response, pointed_at) = self.candidate(ui, i, candidate, sacrifice, size);
+                if response.clicked() {
+                    *action = Some(EngineAction::Play(candidate.mv));
+                } else if pointed_at && action.is_none() {
+                    *action = Some(EngineAction::Preview(candidate.mv));
                 }
             }
         });
+    }
+
+    /// A move that can be played. `sacrifice` is there if it is a brilliant one. Also tells
+    /// whether somebody is pointing at it.
+    fn candidate(
+        &self,
+        ui: &mut Ui,
+        index: usize,
+        c: &Candidate,
+        sacrifice: Option<&Sacrifice>,
+        size: egui::Vec2,
+    ) -> (egui::Response, bool) {
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let pointed_at = response.hovered() && self.pointing;
+        let name = if sacrifice.is_some() { format!("{}!!", c.san) } else { c.san.clone() };
+        let label = format!("Play {name}");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        if pointed_at {
+            ui.painter().rect_filled(rect, CornerRadius::same(6), theme::RAISED);
+            ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let painter = ui.painter().with_clip_rect(rect);
+        // The dot has the colour of the arrow, if there is one.
+        let has_arrow = index == 0 || pointed_at;
+        let color = match sacrifice {
+            Some(_) => theme::BRILLIANT,
+            None if has_arrow => theme::line_color(index),
+            None => theme::TEXT_FAINT,
+        };
+        let middle = rect.center().y;
+        painter.circle_filled(egui::pos2(rect.left() + 9.0, middle), 4.5, color);
+        let text = |x: f32, text: &str, font, color| {
+            let at = egui::pos2(rect.left() + x, middle);
+            painter.text(at, Align2::LEFT_CENTER, text, font, color)
+        };
+        text(22.0, &score_text(c.score), theme::medium(13.0), theme::TEXT);
+        let strong = if sacrifice.is_some() { theme::BRILLIANT_TEXT } else { Color32::WHITE };
+        let mv = text(78.0, &name, theme::medium(14.0), strong);
+
+        let start = (mv.right() - rect.left() + 10.0).max(130.0);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            c.continuation.clone(),
+            theme::regular(12.5),
+            theme::TEXT_DIM,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - start - 6.0);
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let at = egui::pos2(rect.left() + start, middle - galley.size().y / 2.0);
+        painter.galley(at, galley, theme::TEXT_DIM);
+
+        let response = response.on_hover_ui(|ui| {
+            ui.set_max_width(340.0);
+            ui.label(RichText::new(format!("{}  {}", score_text(c.score), c.san)).strong());
+            if !c.continuation.is_empty() {
+                ui.label(&c.continuation);
+            }
+            if let Some(sacrifice) = sacrifice {
+                ui.label(format!(
+                    "A sacrifice. The chance that it is accepted is about {} %.",
+                    sacrifice.chance
+                ));
+            }
+            ui.label(dim("Click to play this move").size(12.0));
+        });
+        (response, pointed_at)
     }
 
     fn brilliant_box(&self, ui: &mut Ui, action: &mut Option<EngineAction>) {
@@ -226,6 +315,26 @@ impl EngineView<'_> {
                     still plays to win.";
         if ui.checkbox(&mut on, "Brilliant moves").on_hover_text(hint).changed() {
             *action = Some(EngineAction::Brilliant(on));
+        }
+    }
+
+    fn shown_boxes(&self, ui: &mut Ui, action: &mut Option<EngineAction>) {
+        let mut shown = self.shown;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.label("Show best moves for");
+            for (on, color) in [(&mut shown.white, Color::White), (&mut shown.black, Color::Black)]
+            {
+                let hint = format!(
+                    "Show what the engine would play for {}, in the list and on the board. This \
+                     is remembered separately for Auto respond.",
+                    color.name()
+                );
+                ui.checkbox(on, color.name()).on_hover_text(hint);
+            }
+        });
+        if shown != self.shown {
+            *action = Some(EngineAction::Show(shown));
         }
     }
 
@@ -260,67 +369,6 @@ fn explanation(report: &Report) -> String {
             &format!("\nEvaluation: {} centipawns.", signed(cp, &cp.unsigned_abs().to_string()));
     }
     text
-}
-
-/// `sacrifice` is there if this is a brilliant move.
-fn candidate_row(
-    ui: &mut Ui,
-    index: usize,
-    c: &Candidate,
-    sacrifice: Option<&Sacrifice>,
-    size: egui::Vec2,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let name = if sacrifice.is_some() { format!("{}!!", c.san) } else { c.san.clone() };
-    let label = format!("Play {name}");
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    if response.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), theme::RAISED);
-        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let painter = ui.painter().with_clip_rect(rect);
-    // The dot has the colour of the arrow, if there is one.
-    let has_arrow = index == 0 || response.hovered();
-    let color = match sacrifice {
-        Some(_) => theme::BRILLIANT,
-        None if has_arrow => theme::line_color(index),
-        None => theme::TEXT_FAINT,
-    };
-    let middle = rect.center().y;
-    painter.circle_filled(egui::pos2(rect.left() + 9.0, middle), 4.5, color);
-    let text = |x: f32, text: &str, font, color| {
-        let at = egui::pos2(rect.left() + x, middle);
-        painter.text(at, Align2::LEFT_CENTER, text, font, color)
-    };
-    text(22.0, &score_text(c.score), theme::medium(13.0), theme::TEXT);
-    let strong = if sacrifice.is_some() { theme::BRILLIANT_TEXT } else { Color32::WHITE };
-    let mv = text(78.0, &name, theme::medium(14.0), strong);
-
-    let start = (mv.right() - rect.left() + 10.0).max(130.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        c.continuation.clone(),
-        theme::regular(12.5),
-        theme::TEXT_DIM,
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - start - 6.0);
-    let galley = ui.fonts_mut(|f| f.layout_job(job));
-    let at = egui::pos2(rect.left() + start, middle - galley.size().y / 2.0);
-    painter.galley(at, galley, theme::TEXT_DIM);
-
-    response.on_hover_ui(|ui| {
-        ui.set_max_width(340.0);
-        ui.label(RichText::new(format!("{}  {}", score_text(c.score), c.san)).strong());
-        if !c.continuation.is_empty() {
-            ui.label(&c.continuation);
-        }
-        if let Some(sacrifice) = sacrifice {
-            ui.label(format!(
-                "A sacrifice. The chance that it is accepted is about {} %.",
-                sacrifice.chance
-            ));
-        }
-        ui.label(dim("Click to play this move").size(12.0));
-    })
 }
 
 /// `+0.34`, `−1.20` or `M5`, from White's point of view.
